@@ -5,6 +5,8 @@
  * row, mutated one field at a time -- see `fixtures/score-fixtures.ts`.
  */
 
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { POLICY } from '../../scripts/worked-example-shared.ts'
 import {
@@ -12,6 +14,7 @@ import {
 	OracleScopeRefusal,
 	runScore,
 } from '../../src/application/score.ts'
+import { serializeArtifact } from '../../src/application/serialize.ts'
 import * as emitModule from '../../src/core/emit/emit.ts'
 import * as ingestModule from '../../src/core/ingest/index.ts'
 import { EVAL_CONTRACT_SCHEMA_VERSION } from '../../src/core/schemas/eval-contract.ts'
@@ -77,6 +80,15 @@ import {
 	waivedScoreFixtures,
 	waiversNaming,
 } from './fixtures/score-fixtures.ts'
+
+const PRE_TOLERANCE_ARTIFACTS: Readonly<Record<string, string>> = JSON.parse(
+	readFileSync(
+		fileURLToPath(
+			new URL('./fixtures/pre-tolerance-artifacts.json', import.meta.url),
+		),
+		'utf8',
+	),
+)
 
 /** A hand-written fake, never the real adapter (AD-30). */
 const fakeCorpusPort = (
@@ -1320,11 +1332,40 @@ describe("runScore: a clean control under the policy's cleanControlTolerance", (
 		expect(withTolerance.ladder).toEqual((await run()).ladder)
 	})
 
-	it('a policy without the field scores byte-identically to the release before it existed', async () => {
-		const result = await run()
-		expect(JSON.stringify(result.artifact)).not.toContain('cleanControl')
-		expect(JSON.stringify(result.artifact)).not.toContain('oracleScope')
-	})
+	// Each artifact was serialized by 10.1.3, the release before either field
+	// existed, over these same fixtures and the fixed clock.
+	it.each([
+		['seeded probe', () => run()],
+		[
+			'clean control with one false positive',
+			() =>
+				run({
+					record: [1, 2, 3, 4, 5].map((trialIndex) =>
+						cleanControlTrial(trialIndex, trialIndex === 5),
+					),
+					probe: cleanControlProbeForScore,
+				}),
+		],
+		[
+			'two behaviours, every oracle scored',
+			() =>
+				run({
+					record: twoBehaviorSealedRunRecordFixtureForScore,
+					manifest: twoBehaviorIsolationManifestFixtureForScore,
+					contract: twoBehaviorScoreContractFixture,
+				}),
+		],
+	] as const)(
+		'%s: a policy without the field and no declared scope serialize byte-identically to the release before them',
+		async (name, score) => {
+			const { artifact } = await score()
+			expect(artifact).not.toBeNull()
+			const serialized = serializeArtifact(artifact, 'EvidenceArtifact')
+			expect(serialized).not.toContain('cleanControl')
+			expect(serialized).not.toContain('oracleScope')
+			expect(serialized).toBe(PRE_TOLERANCE_ARTIFACTS[name])
+		},
+	)
 })
 
 describe('runScore: a caller-declared probe scope', () => {

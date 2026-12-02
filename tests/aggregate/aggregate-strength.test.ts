@@ -681,6 +681,22 @@ describe('a probe scored against its own behaviours', () => {
 		expect(refusal.message).toContain('outcomes carry O-001')
 	})
 
+	it('refuses a scored oracle with no outcome in a completed trial', () => {
+		const refusal = refusedWith('strength-input-inconsistent', () =>
+			aggregate([
+				evidenceFor({
+					probeId: 'P-020',
+					kind: 'defect',
+					states: caught(),
+					oracleScope: { ...scope, scoredOracleIds: ['O-001', 'O-003'] },
+				}),
+			]),
+		)
+		expect(refusal.message).toContain(
+			'oracleScope scores O-003, which has no outcome in trial 1',
+		)
+	})
+
 	it('refuses an oracle named both in and out of scope', () => {
 		const refusal = refusedWith('strength-input-inconsistent', () =>
 			aggregate([

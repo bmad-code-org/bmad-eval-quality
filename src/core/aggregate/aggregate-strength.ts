@@ -203,6 +203,25 @@ function verifyInput(artifact: EvidenceArtifact, index: number): VerifiedInput {
 				`outcomes carry ${stray.oracleId}, which oracleScope does not score (${probeId})`,
 			)
 		}
+		// `score` resolves every scored oracle in every trial, so a scored oracle
+		// with no outcome in some completed trial was dropped from the evidence,
+		// and its absence would pass for an oracle that was never unreached.
+		const resolved = new Set(
+			artifact.outcomes.map(
+				(outcome) => `${outcome.trialIndex}\u0000${outcome.oracleId}`,
+			),
+		)
+		for (const trialIndex of artifact.trials.completedAttempts) {
+			const missing = scope.scoredOracleIds.find(
+				(oracleId) => !resolved.has(`${trialIndex}\u0000${oracleId}`),
+			)
+			if (missing !== undefined) {
+				inconsistent(
+					path,
+					`oracleScope scores ${missing}, which has no outcome in trial ${trialIndex} (${probeId})`,
+				)
+			}
+		}
 	}
 
 	const classes = STRENGTH_VECTOR_CLASSES.filter(
