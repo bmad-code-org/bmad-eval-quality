@@ -7,6 +7,7 @@
 import type { InterchangeArtifactKey } from '../../../src/core/schemas/artifact.ts'
 import {
 	ARTIFACT_ACCEPT_FIXTURES,
+	OPTIONAL_KEY_FIXTURES,
 	PROBE_CLASS_FIXTURES,
 	QUALIFICATION_ROUTE_FIXTURES,
 	UNION_BRANCH_FIXTURES,
@@ -43,6 +44,9 @@ export const seedsOf = (key: InterchangeArtifactKey): readonly Seed[] => {
 			seeds.push({ id: fixture.id, value: fixture.value })
 	}
 	for (const fixture of UNION_BRANCH_FIXTURES)
+		if (fixture.artifact === key)
+			seeds.push({ id: fixture.id, value: fixture.value })
+	for (const fixture of OPTIONAL_KEY_FIXTURES)
 		if (fixture.artifact === key)
 			seeds.push({ id: fixture.id, value: fixture.value })
 	// first occurrence of a duplicate wins; identity, not content, is enough

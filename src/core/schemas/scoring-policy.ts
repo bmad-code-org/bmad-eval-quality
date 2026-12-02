@@ -46,6 +46,14 @@ export const ScoringPolicy = z
 			.describe(
 				'AD-7\'s trial-set reducer: a probe counts as caught only when its caught-trial count is strictly greater than this fraction of its valid-trial count, so an exact tie never counts as caught. The published default artifact carries 0.5, the pre-registered "at least two catches in three valid repetitions" read at a valid count of three. No `.default()`, on the same reasoning `confidenceThreshold` gives. Required, not optional, which makes this the scoring policy\'s `schemaVersion` 1 -> 2 BREAKING bump under AD-11, whose rule is that "adding an optional field is a `schemaVersion` bump recorded in the field\'s own description; removing or retyping is breaking". With no default to fill it in, every version-1 policy document fails to parse.',
 			),
+		cleanControlTolerance: z
+			.number()
+			.min(0)
+			.lt(1)
+			.optional()
+			.describe(
+				"The clean-control counterpart of `catchThreshold`, for a nondeterministic target that answers a clean case wrongly some of the time. A clean control's `false-positive` outcomes stop moving the verdict when the trials carrying one are at most this fraction of its valid trials: `falsePositiveCount / validCount <= cleanControlTolerance`, at or below, where `catchThreshold` is strictly above. The outcomes keep their state, the verdict basis lists each one, and the reduction and the strength block carry the counts. Absent, a clean control tolerates no false positive, which is the behaviour before this field existed, so a policy without it scores and digests exactly as before. Below 1, because a tolerance of every trial would leave a clean control unable to fail. Optional and additive, so the policy keeps `schemaVersion` 2 on the precedent `McpProbeObservation.exitCode` set: a reader that predates the field refuses a document carrying it as an unrecognized key, and never scores it under zero tolerance.",
+			),
 		minimumTrialCount: z
 			.int()
 			.min(1)
@@ -74,7 +82,7 @@ export const ScoringPolicy = z
 	.meta({
 		id: 'ScoringPolicy',
 		description:
-			'The scoring policy, with no prior art. It carries the severity floor, confidence threshold, catch threshold, minimum trial count, re-execution cap, remediation cap, and a regex match-step budget that AD-6, AD-7, AD-12, AD-4, and AD-21 read, and its digest is one of the six named inputs to AD-11\'s scoring version. It is a published artifact rather than a set of constants so that "the default" has an identity a result can name by digest.',
+			'The scoring policy, with no prior art. It carries the severity floor, confidence threshold, catch threshold, an optional clean-control tolerance, minimum trial count, re-execution cap, remediation cap, and a regex match-step budget that AD-6, AD-7, AD-12, AD-4, and AD-21 read, and its digest is one of the six named inputs to AD-11\'s scoring version. It is a published artifact rather than a set of constants so that "the default" has an identity a result can name by digest.',
 	})
 
 export type ScoringPolicy = z.infer<typeof ScoringPolicy>

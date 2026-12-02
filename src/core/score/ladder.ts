@@ -145,6 +145,24 @@ export type EvidenceIntegrityInputs = {
 	readonly trialSetDisagreements: readonly string[]
 }
 
+/**
+ * A clean control's false positives weighed against the scoring policy's
+ * `cleanControlTolerance`, computed by `score` from the same trials the
+ * reduction folds. `null` when the policy declares no tolerance or the probe
+ * is not a clean control, which leaves every row below exactly as it was.
+ */
+export type CleanControlAssessment = {
+	readonly tolerance: number
+	readonly validCount: number
+	/** Every `false-positive` outcome of the probe, one entry per oracle and trial. */
+	readonly falsePositives: readonly {
+		readonly oracleId: string
+		readonly trialIndex: number
+	}[]
+	readonly falsePositiveCount: number
+	readonly withinTolerance: boolean
+}
+
 export type FindingConfidence = {
 	readonly findingId: string
 	readonly confidence: number
@@ -175,6 +193,7 @@ type AssessmentCommon = {
 	/** AD-21's "pre-flight state": `PreflightVerdict.passed`. */
 	readonly preflightPassed: boolean
 	readonly severityFloor: Severity
+	readonly cleanControl: CleanControlAssessment | null
 }
 
 /**
@@ -239,6 +258,27 @@ const isInvalidatingState = (state: string): boolean =>
 const atOrAboveFloor = (severity: Severity, floor: Severity): boolean =>
 	SEVERITY_LEVELS.indexOf(severity) >= SEVERITY_LEVELS.indexOf(floor)
 
+/**
+ * A clean control's `false-positive` the declared tolerance absorbs. It leaves
+ * the two behavioural-failure rows and is listed by the recorded row instead,
+ * so the basis still names it.
+ */
+const toleratedFalsePositive = (
+	outcome: ScoredOutcome,
+	inputs: AssessmentCommon,
+): boolean =>
+	outcome.resolution.state === 'false-positive' &&
+	inputs.cleanControl !== null &&
+	inputs.cleanControl.withinTolerance
+
+/** The behavioural failures that move the verdict. */
+const verdictMovingFailure = (
+	outcome: ScoredOutcome,
+	inputs: AssessmentCommon,
+): boolean =>
+	isBehaviouralFailure(outcome.resolution.state) &&
+	!toleratedFalsePositive(outcome, inputs)
+
 const requiredOutcomes = (inputs: AssessmentCommon): readonly ScoredOutcome[] =>
 	inputs.outcomeState.outcomes.filter((outcome) => outcome.required)
 
@@ -254,7 +294,11 @@ const lineageChainPassed = (chain: LineageChain): boolean =>
  */
 type LadderConditionRow = {
 	readonly id: string
-	readonly rung: 'invalid' | 'FAIL' | 'CONCERNS' | 'WAIVED'
+	/**
+	 * `recorded` takes no rung: its reasons follow the deciding rung's in the
+	 * basis, PASS included, and never decide one.
+	 */
+	readonly rung: 'invalid' | 'FAIL' | 'CONCERNS' | 'WAIVED' | 'recorded'
 	readonly guard: string
 	/** the two evidence conditions AD-21 names as a thinner measurement rather than a system claim; `strictPromotable` reads this. */
 	readonly evidenceCondition: boolean
@@ -535,7 +579,7 @@ const FAIL_ROWS_SHARED: readonly LadderConditionRow[] = [
 			inputs.outcomeState.outcomes
 				.filter(
 					(outcome) =>
-						isBehaviouralFailure(outcome.resolution.state) &&
+						verdictMovingFailure(outcome, inputs) &&
 						atOrAboveFloor(outcome.severity, inputs.severityFloor),
 				)
 				.map(
@@ -621,7 +665,7 @@ const CONCERNS_ROWS_SHARED: readonly LadderConditionRow[] = [
 			inputs.outcomeState.outcomes
 				.filter(
 					(outcome) =>
-						isBehaviouralFailure(outcome.resolution.state) &&
+						verdictMovingFailure(outcome, inputs) &&
 						!atOrAboveFloor(outcome.severity, inputs.severityFloor),
 				)
 				.map(
@@ -737,6 +781,30 @@ const WAIVED_ROWS: readonly LadderConditionRow[] = [
 ]
 
 /**
+ * Recorded, shared between the two ladders: a condition that happened and
+ * moves no verdict. A clean control's false positive within the scoring
+ * policy's `cleanControlTolerance` is one, and it is listed so the tolerance
+ * never hides the trial it absorbed.
+ */
+const RECORDED_ROWS: readonly LadderConditionRow[] = [
+	{
+		id: 'clean-control-false-positive-within-tolerance',
+		rung: 'recorded',
+		guard:
+			"a clean control's false positive, where the trials carrying one are at most the scoring policy's `cleanControlTolerance` of its valid trials",
+		evidenceCondition: false,
+		reasons: (inputs) => {
+			const { cleanControl } = inputs
+			if (cleanControl === null || !cleanControl.withinTolerance) return []
+			return cleanControl.falsePositives.map(
+				(entry) =>
+					`oracle ${entry.oracleId} resolved false-positive in trial ${entry.trialIndex}, within the clean-control tolerance: ${cleanControl.falsePositiveCount} of ${cleanControl.validCount} valid trials carried a false positive, at or below ${cleanControl.tolerance}`,
+			)
+		},
+	},
+]
+
+/**
  * Production's ladder: the shared rows plus the two rows that read an
  * ingested evaluator recommendation, which contract-scoring's never does.
  */
@@ -747,6 +815,7 @@ export const PRODUCTION_LADDER: readonly LadderConditionRow[] = [
 	...CONCERNS_ROWS_SHARED,
 	EVALUATOR_RECOMMENDATION_CONCERNS_ROW,
 	...WAIVED_ROWS,
+	...RECORDED_ROWS,
 ]
 
 /**
@@ -758,6 +827,7 @@ export const CONTRACT_LADDER: readonly LadderConditionRow[] = [
 	...FAIL_ROWS_SHARED,
 	...CONCERNS_ROWS_SHARED,
 	...WAIVED_ROWS,
+	...RECORDED_ROWS,
 ]
 
 const RUNG_PRECEDENCE = ['invalid', 'FAIL', 'CONCERNS', 'WAIVED'] as const
@@ -768,19 +838,26 @@ const RUNG_PRECEDENCE = ['invalid', 'FAIL', 'CONCERNS', 'WAIVED'] as const
  * judge fault cannot mask a real regression, which is AD-21's own stated
  * reason for recording every condition that fired. PASS is the explicit
  * final rung: reached only when every tier above is empty, never an
- * `otherwise` branch written into the loop.
+ * `otherwise` branch written into the loop. The recorded rows' reasons follow
+ * whichever rung decided, PASS and Invalid included, and decide nothing.
  */
 function resolve(
 	ladder: readonly LadderConditionRow[],
 	inputs: AssessmentCommon,
 ): LadderResolution {
+	const recorded = ladder
+		.filter((row) => row.rung === 'recorded')
+		.flatMap((row) => row.reasons(inputs))
 	for (const rung of RUNG_PRECEDENCE) {
 		const fired = ladder
 			.filter((row) => row.rung === rung)
 			.map((row) => ({ row, reasons: row.reasons(inputs) }))
 			.filter((candidate) => candidate.reasons.length > 0)
 		if (fired.length === 0) continue
-		const basis = fired.flatMap((candidate) => candidate.reasons)
+		const basis = [
+			...fired.flatMap((candidate) => candidate.reasons),
+			...recorded,
+		]
 		if (rung === 'invalid') {
 			return {
 				verdict: null,
@@ -811,7 +888,7 @@ function resolve(
 		verdict: 'PASS',
 		exitCode: LADDER_EXIT_CODES.PASS,
 		strictPromotable: true,
-		basis: [],
+		basis: recorded,
 	}
 }
 

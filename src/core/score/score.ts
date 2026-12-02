@@ -46,6 +46,7 @@ import {
 	type Severity,
 } from '../schemas/eval-contract.ts'
 import type {
+	OracleScope,
 	ReducedProbeOutcome,
 	TrialOutcome,
 } from '../schemas/evidence-artifact.ts'
@@ -61,6 +62,7 @@ import type { ScoreStage } from '../stage-contracts.ts'
 import { resolveCapturedBindings, selectWithBindings } from './bindings.ts'
 import { applyCoverageWaivers } from './coverage-waivers.ts'
 import type {
+	CleanControlAssessment,
 	ContractAssessment,
 	EvidenceIntegrityInputs,
 	FindingConfidence,
@@ -88,6 +90,8 @@ import {
 	sealProbeSet,
 } from './qualification.ts'
 import {
+	falsePositivesOf,
+	reduceCleanControl,
 	reduceTrialSet,
 	TRIAL_VOTE_STATES,
 	type TrialSetResult,
@@ -130,6 +134,66 @@ export type ScoredOutcomesAndVerdict = {
 	readonly reducedProbeOutcomes: readonly ReducedProbeOutcome[]
 	/** every finding across every trial citing no oracle, per `outcome.ts`'s `uncitedFindingIds`. */
 	readonly uncitedFindings: readonly string[]
+	/** the oracles the probe was scored against when the caller declared the probe's own scope; `null` when it was scored against every oracle. */
+	readonly oracleScope: OracleScope | null
+}
+
+/**
+ * Which oracles a probe answers to. `contract`, the default, is every oracle
+ * the contract declares. `probe` is the oracles of the behaviours the probe
+ * discharges, its own and each seeded defect's: the scope a caller declares
+ * when it deliberately ran only the steps those oracles read.
+ */
+export const ORACLE_SCOPES = ['contract', 'probe'] as const
+
+export type OracleScopeValue = (typeof ORACLE_SCOPES)[number]
+
+const ascending = (values: Iterable<string>): string[] =>
+	[...new Set(values)].sort((left, right) =>
+		left < right ? -1 : left > right ? 1 : 0,
+	)
+
+/**
+ * The probe's own scope: its behaviours, the declared oracles they list, and
+ * every other declared oracle. Derived from the probe and the contract alone,
+ * so a caller declares that a probe is scoped and never which oracles.
+ */
+export function probeOracleScope(
+	contract: EvalContract,
+	probe: Probe,
+): OracleScope {
+	const behaviorIds = ascending([
+		probe.behaviorId,
+		...(probe.expectedClean
+			? []
+			: probe.defects.map((defect) => defect.behaviorId)),
+	])
+	const listed = new Set(
+		contract.behaviors
+			.filter((behavior) => behaviorIds.includes(behavior.id))
+			.flatMap((behavior) => behavior.oracles),
+	)
+	const declared = contract.oracles.map((oracle) => oracle.id)
+	return {
+		behaviorIds,
+		scoredOracleIds: ascending(declared.filter((id) => listed.has(id))),
+		outOfScopeOracleIds: ascending(declared.filter((id) => !listed.has(id))),
+	}
+}
+
+/**
+ * The refusal for a probe scope that would score nothing, or `null` when it
+ * selects at least one declared oracle. A probe whose behaviours list no
+ * declared oracle has no oracle to answer to, and scoring it against none
+ * would mint a verdict over an empty outcome set.
+ */
+export function checkOracleScope(
+	contract: EvalContract,
+	probe: Probe,
+): string | null {
+	const scope = probeOracleScope(contract, probe)
+	if (scope.scoredOracleIds.length > 0) return null
+	return `--oracle-scope probe selects no oracle: the probe's behaviors ${scope.behaviorIds.join(', ')} list no oracle the contract declares`
 }
 
 type FindingRecordPick = {
@@ -428,6 +492,7 @@ export const score: ScoreStage<
 	evaluationFault,
 	scoredAt,
 	designatedOracleIdOverride,
+	oracleScopeDeclared = 'contract',
 ) => {
 	// Probe sealing: once per run, never per trial, since qualification reads
 	// the probe and the contract's operation inventory alone. `probeQualified`
@@ -493,6 +558,27 @@ export const score: ScoreStage<
 	const referenceSetKeys = referenceSetKeysOf(contract)
 
 	const judgeConduct = judgeConductOf(contract, trials)
+
+	// The probe's own scope, when the caller declared it. The application layer
+	// refuses a scope that selects no oracle before the stage runs, so one
+	// reaching this point is a type-system bypass, `resolveDesignatedOracleId`'s
+	// precedent.
+	let oracleScope: OracleScope | null = null
+	if (oracleScopeDeclared === 'probe') {
+		const refusal = checkOracleScope(contract, probe)
+		if (refusal !== null) throw new TypeError(`score(): ${refusal}`)
+		oracleScope = probeOracleScope(contract, probe)
+	} else if (oracleScopeDeclared !== 'contract') {
+		throw new TypeError(
+			`score(): oracle scope "${String(oracleScopeDeclared)}" is not one of ${ORACLE_SCOPES.join(', ')}`,
+		)
+	}
+	const inScope =
+		oracleScope === null ? null : new Set(oracleScope.scoredOracleIds)
+	const scoredOracles =
+		inScope === null
+			? contract.oracles
+			: contract.oracles.filter((oracle) => inScope.has(oracle.id))
 
 	const allOutcomes: ScoredOutcome[] = []
 	// The full `EvidenceArtifact.outcomes` shape, built alongside `allOutcomes`
@@ -566,7 +652,7 @@ export const score: ScoreStage<
 		let firstInvalidatingState: string | undefined
 		let firstState: string | undefined
 
-		for (const oracle of contract.oracles) {
+		for (const oracle of scoredOracles) {
 			const check = oracle.check
 			const steps = check === null ? new Set<string>() : addressedSteps(check)
 			const addressed = contract.interactionPlan
@@ -748,6 +834,28 @@ export const score: ScoreStage<
 	}
 
 	const reduced = reduceTrialSet(votes, policy.catchThreshold)
+	// A clean control under a declared tolerance, and nothing else: absent the
+	// policy field, or on any other probe, the reduction and the ladder are
+	// what they were before the field existed.
+	const tolerance = policy.cleanControlTolerance
+	let cleanControl: CleanControlAssessment | null = null
+	let cleanControlTrials: readonly number[] = []
+	if (tolerance !== undefined && probe.expectedClean) {
+		const falsePositives = falsePositivesOf(outcomes)
+		const folded = reduceCleanControl(
+			votes,
+			falsePositives.map((entry) => entry.trialIndex),
+			tolerance,
+		)
+		cleanControlTrials = folded.falsePositiveTrials
+		cleanControl = {
+			tolerance,
+			validCount: reduced.validCount,
+			falsePositives,
+			falsePositiveCount: folded.falsePositiveCount,
+			withinTolerance: folded.withinTolerance,
+		}
+	}
 	const reducedProbeOutcomes: ReducedProbeOutcome[] = [
 		{
 			probeId: probe.probeId,
@@ -759,6 +867,16 @@ export const score: ScoreStage<
 			validCount: reduced.validCount,
 			caughtCount: reduced.caughtCount,
 			invalidatedAttempts: [...reduced.invalidatedAttempts],
+			...(cleanControl === null
+				? {}
+				: {
+						cleanControl: {
+							tolerance: cleanControl.tolerance,
+							falsePositiveTrials: [...cleanControlTrials],
+							falsePositiveCount: cleanControl.falsePositiveCount,
+							withinTolerance: cleanControl.withinTolerance,
+						},
+					}),
 		},
 	]
 	const trialsField: OutcomeStateInputs['trials'] = {
@@ -891,6 +1009,7 @@ export const score: ScoreStage<
 		},
 		preflightPassed: preflightVerdict.passed,
 		severityFloor: policy.severityFloor,
+		cleanControl,
 	}
 
 	if (mode === 'production') {
@@ -911,6 +1030,7 @@ export const score: ScoreStage<
 			outcomes,
 			reducedProbeOutcomes,
 			uncitedFindings,
+			oracleScope,
 		}
 	}
 	const assessment: ContractAssessment = {
@@ -935,5 +1055,6 @@ export const score: ScoreStage<
 		outcomes,
 		reducedProbeOutcomes,
 		uncitedFindings,
+		oracleScope,
 	}
 }

@@ -179,7 +179,7 @@ export const generateMutants = (
 	// constraint can't be satisfied from the pools; occurrences beneath it then
 	// surface in the unreachable report instead of being silently skipped.
 	//
-	// Known unhandled keywords: `multipleOf`, `exclusiveMaximum`, `maxLength`,
+	// Known unhandled keywords: `multipleOf`, `maxLength`,
 	// `maxProperties`, `patternProperties` (none occur in the current export;
 	// the census in keyword-mutation.test.ts enumerates what does). A
 	// synthesized value violating one of these is dropped by the keep-criterion
@@ -233,6 +233,11 @@ export const generateMutants = (
 				// than none, since it's silently dropped later and resurfaces as a
 				// confusing exempt-set inequality. Report unsynthesisable instead.
 				if (node.maximum !== undefined && node.maximum < value) return FAIL
+				if (
+					node.exclusiveMaximum !== undefined &&
+					node.exclusiveMaximum <= value
+				)
+					return FAIL
 				return value
 			}
 			case 'boolean':
@@ -729,7 +734,8 @@ export const generateMutants = (
 				emit(occurrence, '', plant(raw + 1), at, exact)
 				break
 			}
-			case 'exclusiveMinimum': {
+			case 'exclusiveMinimum':
+			case 'exclusiveMaximum': {
 				// the boundary value itself
 				emit(occurrence, '', plant(raw), at, exact)
 				break

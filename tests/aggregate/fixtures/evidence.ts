@@ -16,7 +16,10 @@ import {
 	type SCORING_VERSION_INPUT_NAMES,
 } from '../../../src/core/schemas/evidence-artifact.ts'
 import type { ScoringPolicy } from '../../../src/core/schemas/scoring-policy.ts'
-import { reduceTrialSet } from '../../../src/core/score/reduce-trials.ts'
+import {
+	reduceCleanControl,
+	reduceTrialSet,
+} from '../../../src/core/score/reduce-trials.ts'
 
 type OutcomeStateValue = (typeof OUTCOME_STATES)[number]
 
@@ -42,6 +45,14 @@ export type EvidenceSpec = {
 	readonly runId?: string
 	/** The scoring-version inputs the caller attested; the default is the engine's four. */
 	readonly callerAttestedInputs?: readonly (typeof SCORING_VERSION_INPUT_NAMES)[number][]
+	/** A clean control's tolerance, recorded on the reduction and the strength block. */
+	readonly cleanControlTolerance?: number
+	/** Scored against these oracles alone, the rest out of scope. */
+	readonly oracleScope?: {
+		readonly behaviorIds: readonly string[]
+		readonly scoredOracleIds: readonly string[]
+		readonly outOfScopeOracleIds: readonly string[]
+	}
 }
 
 export const digestOfOrdinal = (ordinal: number): string =>
@@ -102,9 +113,21 @@ export function evidenceFor(spec: EvidenceSpec): EvidenceArtifact {
 			'evaluatorConfigurationDigest',
 			'mode',
 		],
+		cleanControlTolerance,
+		oracleScope,
 	} = spec
 	const votes = states.map((state, index) => ({ trialIndex: index + 1, state }))
 	const reduction = reduceTrialSet(votes, catchThreshold)
+	const cleanControlFold =
+		cleanControlTolerance === undefined
+			? undefined
+			: reduceCleanControl(
+					votes,
+					votes
+						.filter((vote) => vote.state === 'false-positive')
+						.map((vote) => vote.trialIndex),
+					cleanControlTolerance,
+				)
 	const completedAttempts = votes.map((vote) => vote.trialIndex)
 	const unreached = states.filter((state) => state === 'unreached').length
 
@@ -182,6 +205,17 @@ export function evidenceFor(spec: EvidenceSpec): EvidenceArtifact {
 				validCount: reduction.validCount,
 				caughtCount: reduction.caughtCount,
 				invalidatedAttempts: [...reduction.invalidatedAttempts],
+				...(cleanControlFold === undefined ||
+				cleanControlTolerance === undefined
+					? {}
+					: {
+							cleanControl: {
+								tolerance: cleanControlTolerance,
+								falsePositiveTrials: [...cleanControlFold.falsePositiveTrials],
+								falsePositiveCount: cleanControlFold.falsePositiveCount,
+								withinTolerance: cleanControlFold.withinTolerance,
+							},
+						}),
 			},
 		],
 		uncitedFindings: [],
@@ -192,6 +226,16 @@ export function evidenceFor(spec: EvidenceSpec): EvidenceArtifact {
 			vector,
 			comparable: votes.length >= declaredMinimum && unreached === 0,
 			note: null,
+			...(cleanControlFold === undefined || cleanControlTolerance === undefined
+				? {}
+				: {
+						cleanControl: {
+							tolerance: cleanControlTolerance,
+							falsePositiveCount: cleanControlFold.falsePositiveCount,
+							validCount: reduction.validCount,
+							withinTolerance: cleanControlFold.withinTolerance,
+						},
+					}),
 		},
 		remediation: {
 			revisionCount: 0,
@@ -203,6 +247,15 @@ export function evidenceFor(spec: EvidenceSpec): EvidenceArtifact {
 				noGap: true,
 			},
 		},
+		...(oracleScope === undefined
+			? {}
+			: {
+					oracleScope: {
+						behaviorIds: [...oracleScope.behaviorIds],
+						scoredOracleIds: [...oracleScope.scoredOracleIds],
+						outOfScopeOracleIds: [...oracleScope.outOfScopeOracleIds],
+					},
+				}),
 	}
 
 	const artifact =

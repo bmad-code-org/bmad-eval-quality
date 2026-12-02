@@ -56,6 +56,8 @@ export type ParsedInvocation =
 			readonly corpusDigest: string | null
 			/** `score`'s optional designated oracle, the oracle the probe belongs to; `null` when absent and for every other command. */
 			readonly designatedOracle: string | null
+			/** `score`'s optional oracle scope, `contract` or `probe`; `null` when absent and for every other command. */
+			readonly oracleScope: 'contract' | 'probe' | null
 			/** `score`'s optional corpus-port root; `null` for every other command, and legal for `score` too when no private reference needs resolving. */
 			readonly corpusRoot: string | null
 			/** `score`'s optional scoring instant, an `Rfc3339Utc` timestamp; `null` when absent, where the system clock answers, and for every other command. */
@@ -149,6 +151,17 @@ const TAKES_DESIGNATED_ORACLE: Readonly<Record<Command, boolean>> = {
 	'aggregate-strength': false,
 }
 
+/** `--oracle-scope` names which oracles `score` holds the probe to; whether `probe` selects any depends on the contract and probe, which the argument grammar never sees. */
+const TAKES_ORACLE_SCOPE: Readonly<Record<Command, boolean>> = {
+	compile: false,
+	seal: false,
+	preflight: false,
+	score: true,
+	'aggregate-strength': false,
+}
+
+const ORACLE_SCOPE_VALUES = ['contract', 'probe'] as const
+
 /** `--scored-at` pins the instant `score` tests a contract waiver's `expiresAt` against; absent, the system clock answers. */
 const TAKES_SCORED_AT: Readonly<Record<Command, boolean>> = {
 	compile: false,
@@ -214,6 +227,7 @@ function parseCommand(
 		| 'corpus-digest'
 		| 'corpus-root'
 		| 'designated-oracle'
+		| 'oracle-scope'
 		| 'scored-at'
 	>()
 	for (const key of INPUT_KEYS[command]) valueFlags.set(`--${key}`, key)
@@ -225,6 +239,9 @@ function parseCommand(
 	if (TAKES_CORPUS_ROOT[command]) valueFlags.set('--corpus-root', 'corpus-root')
 	if (TAKES_DESIGNATED_ORACLE[command]) {
 		valueFlags.set('--designated-oracle', 'designated-oracle')
+	}
+	if (TAKES_ORACLE_SCOPE[command]) {
+		valueFlags.set('--oracle-scope', 'oracle-scope')
 	}
 	if (TAKES_SCORED_AT[command]) valueFlags.set('--scored-at', 'scored-at')
 
@@ -240,6 +257,7 @@ function parseCommand(
 	let corpusDigest: string | null = null
 	let corpusRoot: string | null = null
 	let designatedOracle: string | null = null
+	let oracleScope: string | null = null
 	let scoredAt: string | null = null
 	let strictInputs = true
 	let strict = false
@@ -307,6 +325,7 @@ function parseCommand(
 			else if (target === 'corpus-digest') corpusDigest = taken.value
 			else if (target === 'corpus-root') corpusRoot = taken.value
 			else if (target === 'designated-oracle') designatedOracle = taken.value
+			else if (target === 'oracle-scope') oracleScope = taken.value
 			else if (target === 'scored-at') scoredAt = taken.value
 			else inputs[target] = taken.value
 			index = taken.next
@@ -358,6 +377,15 @@ function parseCommand(
 	if (missing.length > 0) {
 		return usageError(`${command} requires ${missing.join(', ')}`)
 	}
+	const isOracleScope = (
+		value: string,
+	): value is (typeof ORACLE_SCOPE_VALUES)[number] =>
+		(ORACLE_SCOPE_VALUES as readonly string[]).includes(value)
+	if (oracleScope !== null && !isOracleScope(oracleScope)) {
+		return usageError(
+			`--oracle-scope "${displayToken(oracleScope)}" is not one of ${ORACLE_SCOPE_VALUES.join(', ')}`,
+		)
+	}
 	// Checked by the rule the clock response itself is parsed with, so a value
 	// the fixed clock would refuse exits as a usage error naming the flag,
 	// before any input is read.
@@ -398,6 +426,8 @@ function parseCommand(
 		runId,
 		corpusDigest,
 		designatedOracle,
+		oracleScope:
+			oracleScope !== null && isOracleScope(oracleScope) ? oracleScope : null,
 		corpusRoot,
 		scoredAt,
 		strictInputs,

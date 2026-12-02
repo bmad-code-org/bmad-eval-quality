@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { Severity } from './eval-contract.ts'
 import { lineageFields } from './lineage.ts'
 import {
+	BehaviorId,
 	Digest,
 	FindingId,
 	Identifier,
@@ -224,6 +225,42 @@ export const SelectedTrialVote = z.strictObject({
 /** The one outcome state selected to represent a probe in one trial. */
 export type SelectedTrialVote = z.infer<typeof SelectedTrialVote>
 
+const CLEAN_CONTROL_TOLERANCE_DESCRIPTION =
+	"The scoring policy's `cleanControlTolerance`, recorded with the result it decided so a consumer can verify it without resolving the policy digest."
+
+/**
+ * The clean-control half of a reduction, present only when the scoring policy
+ * declares `cleanControlTolerance` and the scored probe is a clean control.
+ * `catchThreshold` reduces a seeded probe's trials to `caught`; this reduces a
+ * clean control's trials to whether its false positives stay within the
+ * declared tolerance. Absent, nothing about the reduction changed, so an
+ * artifact scored under a policy without the field keeps its bytes.
+ */
+export const CleanControlReduction = z.strictObject({
+	tolerance: z
+		.number()
+		.min(0)
+		.lt(1)
+		.describe(CLEAN_CONTROL_TOLERANCE_DESCRIPTION),
+	falsePositiveTrials: z
+		.array(z.int().min(1))
+		.describe(
+			"Every trial, ascending, in which at least one of the probe's oracles resolved `false-positive`. Every one of them is also in `outcomes` with its state unchanged: the tolerance moves the verdict, never the record.",
+		),
+	falsePositiveCount: z
+		.int()
+		.min(0)
+		.describe('The length of `falsePositiveTrials`: the numerator.'),
+	withinTolerance: z
+		.boolean()
+		.describe(
+			"`true` when `validCount` is above zero, every trial in `falsePositiveTrials` cast a valid vote, and `falsePositiveCount / validCount <= tolerance`. A false positive in a trial whose vote is not valid cannot be weighed against the valid trials, so it keeps the zero tolerance. When `true`, the clean control's `false-positive` outcomes leave AD-21's behavioural-failure rows and are listed in the verdict basis as recorded conditions.",
+		),
+})
+
+/** exported so score and the consistency check name this shape without importing Zod. */
+export type CleanControlReduction = z.infer<typeof CleanControlReduction>
+
 /**
  * AD-7's per-probe fold. This stays separate from `TrialOutcome`: disposition,
  * corroboration, citations, and check trees have no honest aggregate value
@@ -251,6 +288,9 @@ export const ReducedProbeOutcome = z.strictObject({
 	validCount: z.int().min(0),
 	caughtCount: z.int().min(0),
 	invalidatedAttempts: z.array(InvalidatedAttempt),
+	cleanControl: CleanControlReduction.optional().describe(
+		'Present only when the scoring policy declares `cleanControlTolerance` and this probe is a clean control. Optional and additive, so the evidence artifact keeps `schemaVersion` 5 and an artifact scored without the policy field is byte-identical to one an earlier release wrote.',
+	),
 })
 
 /** exported so the dominance comparator reads the reducer's public product. */
@@ -347,6 +387,21 @@ export const Strength = z.strictObject({
 			"AD-21: a run that resolved `unreached` or completed fewer trials than the policy's declared minimum marks the vector non-comparable rather than silently comparing it.",
 		),
 	note: z.string().nullable(),
+	cleanControl: z
+		.strictObject({
+			tolerance: z
+				.number()
+				.min(0)
+				.lt(1)
+				.describe(CLEAN_CONTROL_TOLERANCE_DESCRIPTION),
+			falsePositiveCount: z.int().min(0),
+			validCount: z.int().min(0),
+			withinTolerance: z.boolean(),
+		})
+		.optional()
+		.describe(
+			"The clean control's counts beside the vector it never enters (AD-7): how many of its valid trials carried a false positive, and whether that stays within the scoring policy's `cleanControlTolerance`. Copied from the reduction's `cleanControl` and present exactly when it is.",
+		),
 })
 
 /** exported so the dominance comparator names this shape without importing Zod. */
@@ -385,6 +440,34 @@ export const Remediation = z.strictObject({
 	lineageChain: LineageChain,
 })
 
+/**
+ * The oracles a probe was scored against when the caller declared the probe's
+ * own scope (`score --oracle-scope probe`). Present only then, so an artifact
+ * scored against every oracle keeps its bytes.
+ */
+export const OracleScope = z.strictObject({
+	behaviorIds: z
+		.array(BehaviorId)
+		.min(1)
+		.describe(
+			"The behaviours the probe discharges, ascending: its own `behaviorId` and each seeded defect's. The scope is derived from these and from nothing the caller names, so a caller cannot choose which oracles a probe answers to.",
+		),
+	scoredOracleIds: z
+		.array(OracleId)
+		.min(1)
+		.describe(
+			'The oracles those behaviours list, ascending: the only oracles with entries in `outcomes`.',
+		),
+	outOfScopeOracleIds: z
+		.array(OracleId)
+		.describe(
+			'Every other oracle the contract declares, ascending. They were deliberately not run for this probe, so they resolve no state: not `unreached`, which AD-21 reads as a declared step the evaluator failed to produce. They move neither the verdict nor `strength.comparable`.',
+		),
+})
+
+/** exported so emit names this shape without importing Zod. */
+export type OracleScope = z.infer<typeof OracleScope>
+
 // Common to both modes. AD-21 separates only the verdict fields; everything a
 // reader needs to audit the run is on both.
 const evidenceCommonFields = {
@@ -413,7 +496,7 @@ const evidenceCommonFields = {
 	verdictBasis: z
 		.array(z.string().min(1))
 		.describe(
-			'Every condition that fired, in AD-21 terms. Free text by design: the rungs are prose in AD-21 and assigning them identifiers would be minting a vocabulary that AD has not. Each member is non-empty, on the same reasoning that `InvalidatedAttempt.reason` is: a condition that names itself with nothing has not been recorded. An empty array is legal and is what a PASS with no firing condition carries.',
+			"Every condition that fired, in AD-21 terms. Free text by design: the rungs are prose in AD-21 and assigning them identifiers would be minting a vocabulary that AD has not. Each member is non-empty, on the same reasoning that `InvalidatedAttempt.reason` is: a condition that names itself with nothing has not been recorded. An empty array is legal and is what a PASS with no firing condition carries. A recorded condition, a clean control's false positive within the scoring policy's `cleanControlTolerance`, is listed after the conditions of the rung that decided, whatever that rung is, PASS included, because it moved nothing and still happened.",
 		),
 	callerAttestedInputs: z
 		.array(ScoringVersionInputName)
@@ -439,6 +522,9 @@ const evidenceCommonFields = {
 	coverageGaps: z.array(CoverageGap),
 	strength: Strength,
 	remediation: Remediation,
+	oracleScope: OracleScope.optional().describe(
+		"Present only when the caller scored the probe against its own behaviours' oracles. Optional and additive, so the evidence artifact keeps `schemaVersion` 5.",
+	),
 }
 
 /**

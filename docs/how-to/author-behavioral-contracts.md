@@ -653,6 +653,8 @@ score resolves and records the result
 - `minimumTrialCount: 3` sets the required number of independent trials.
 - `reExecutionCap`, `remediationCap`, and `regexMatchStepBudget` specify execution limits.
   These fields declare policy limits and do not launch retries or external evaluators.
+- `cleanControlTolerance` is optional and absent here, which holds every clean control to zero false positives.
+  Declare it for a nondeterministic target: `0.2` lets a clean control pass while at most one valid trial in five resolves `false-positive`, and the verdict basis still lists each one.
 
 **Isolation manifest and evaluator configuration:**
 - `evaluator-configuration.json` records evaluator identity, model snapshot, prompt digest, decoding parameters, and permitted tools.

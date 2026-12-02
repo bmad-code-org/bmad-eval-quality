@@ -27,6 +27,7 @@ import {
 	evidenceFor,
 	fourOfFiveDefects,
 	missed,
+	POLICY_DIGEST,
 	TEST_POLICY,
 	unexercised,
 } from './fixtures/evidence.ts'
@@ -534,6 +535,180 @@ describe('inputs that disagree are refused', () => {
 		expect(() => aggregate(evidence, { defect: 0.75 })).toThrow(
 			AggregationRefusal,
 		)
+	})
+})
+
+describe('a clean control under a declared tolerance', () => {
+	const TOLERANT_POLICY: ScoringPolicy = {
+		...TEST_POLICY,
+		cleanControlTolerance: 0.4,
+	}
+	const tolerantDigest = digestArtifact(TOLERANT_POLICY, 'ScoringPolicy')
+	const tolerantControl = (
+		overrides: Partial<Parameters<typeof evidenceFor>[0]> = {},
+	) =>
+		evidenceFor({
+			probeId: 'P-010',
+			kind: 'control',
+			states: [
+				'passed-clean-control',
+				'false-positive',
+				'passed-clean-control',
+			],
+			scoringPolicyDigest: tolerantDigest,
+			cleanControlTolerance: 0.4,
+			...overrides,
+		})
+	const tolerantDefect = evidenceFor({
+		probeId: 'P-011',
+		kind: 'defect',
+		states: caught(),
+		scoringPolicyDigest: tolerantDigest,
+	})
+
+	it('aggregates beside a seeded probe and leaves every class as the seeded probes make it', () => {
+		const result = aggregate(
+			[tolerantControl(), tolerantDefect],
+			{},
+			TOLERANT_POLICY,
+		)
+		expect(result.classes.defect).toEqual({
+			caught: 1,
+			exercised: 1,
+			rate: 1,
+			eligible: 1,
+			comparable: true,
+		})
+	})
+
+	it('refuses a recorded tolerance the supplied policy does not declare', () => {
+		const refusal = refusedWith('strength-inputs-disagree', () =>
+			aggregate([tolerantControl({ scoringPolicyDigest: POLICY_DIGEST })]),
+		)
+		expect(refusal.message).toContain('cleanControlTolerance 0.4')
+	})
+
+	it('refuses a clean control that carries no tolerance when the policy declares one', () => {
+		const refusal = refusedWith('strength-inputs-disagree', () =>
+			aggregate(
+				[
+					evidenceFor({
+						probeId: 'P-010',
+						kind: 'control',
+						states: cleanControl(),
+						scoringPolicyDigest: tolerantDigest,
+					}),
+				],
+				{},
+				TOLERANT_POLICY,
+			),
+		)
+		expect(refusal.message).toContain('cleanControlTolerance absent')
+	})
+
+	it.each([
+		[
+			'a strength block whose count disagrees with the reduction',
+			(copy: any) => {
+				copy.strength.cleanControl.falsePositiveCount = 0
+			},
+			'strength.cleanControl',
+		],
+		[
+			'a strength block the reduction does not carry',
+			(copy: any) => {
+				delete copy.reducedProbeOutcomes[0].cleanControl
+			},
+			'strength.cleanControl',
+		],
+		[
+			'a reduction whose false-positive trials skip one the outcomes carry',
+			(copy: any) => {
+				copy.reducedProbeOutcomes[0].cleanControl.falsePositiveTrials = []
+			},
+			'falsePositiveTrials',
+		],
+		[
+			'a reduction flipped to within tolerance',
+			(copy: any) => {
+				copy.reducedProbeOutcomes[0].cleanControl.withinTolerance = false
+				copy.strength.cleanControl.withinTolerance = false
+			},
+			'withinTolerance',
+		],
+	])('refuses %s', (_name, damage, named) => {
+		const refusal = refusedWith('strength-input-inconsistent', () =>
+			aggregate([tampered(tolerantControl(), damage)], {}, TOLERANT_POLICY),
+		)
+		expect(refusal.message).toContain(named)
+	})
+})
+
+describe('a probe scored against its own behaviours', () => {
+	const scope = {
+		behaviorIds: ['B-001'],
+		scoredOracleIds: ['O-001'],
+		outOfScopeOracleIds: ['O-002'],
+	}
+
+	it('aggregates like any comparable artifact', () => {
+		const result = aggregate([
+			evidenceFor({
+				probeId: 'P-020',
+				kind: 'defect',
+				states: caught(),
+				oracleScope: scope,
+			}),
+		])
+		expect(result.classes.defect?.comparable).toBe(true)
+	})
+
+	it('refuses an outcome for an oracle the scope does not score', () => {
+		const refusal = refusedWith('strength-input-inconsistent', () =>
+			aggregate([
+				evidenceFor({
+					probeId: 'P-020',
+					kind: 'defect',
+					states: caught(),
+					oracleScope: {
+						...scope,
+						scoredOracleIds: ['O-002'],
+						outOfScopeOracleIds: ['O-001'],
+					},
+				}),
+			]),
+		)
+		expect(refusal.message).toContain('outcomes carry O-001')
+	})
+
+	it('refuses a scored oracle with no outcome in a completed trial', () => {
+		const refusal = refusedWith('strength-input-inconsistent', () =>
+			aggregate([
+				evidenceFor({
+					probeId: 'P-020',
+					kind: 'defect',
+					states: caught(),
+					oracleScope: { ...scope, scoredOracleIds: ['O-001', 'O-003'] },
+				}),
+			]),
+		)
+		expect(refusal.message).toContain(
+			'oracleScope scores O-003, which has no outcome in trial 1',
+		)
+	})
+
+	it('refuses an oracle named both in and out of scope', () => {
+		const refusal = refusedWith('strength-input-inconsistent', () =>
+			aggregate([
+				evidenceFor({
+					probeId: 'P-020',
+					kind: 'defect',
+					states: caught(),
+					oracleScope: { ...scope, outOfScopeOracleIds: ['O-001'] },
+				}),
+			]),
+		)
+		expect(refusal.message).toContain('both in and out of scope')
 	})
 })
 

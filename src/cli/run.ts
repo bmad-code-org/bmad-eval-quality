@@ -15,6 +15,7 @@ import {
 	DesignatedOracleRefusal,
 	type Diagnostic,
 	type DiagnosticSink,
+	OracleScopeRefusal,
 	type PreflightFromObservationsOptions,
 	preflightFromObservations,
 	type RunScoreOptions,
@@ -170,8 +171,8 @@ const USAGE = `Usage:
                                   --corpus-digest <digest>
                                   [--isolation-manifest <path>] [--evaluator-configuration <path>]
                                   [--private-manifest <path>] [--corpus-root <dir>]
-                                  [--designated-oracle <O-id>] [--scored-at <timestamp>]
-                                  [--out <target>] [--strict]
+                                  [--designated-oracle <O-id>] [--oracle-scope <contract|probe>]
+                                  [--scored-at <timestamp>] [--out <target>] [--strict]
   eval-quality aggregate-strength --evidence <path> [--evidence <path> ...] --floors <path>
                                   --policy <path> [--out <target>] [--strict]
   eval-quality --help | -h | help [<command>]
@@ -212,8 +213,8 @@ const COMMAND_USAGE: Readonly<Record<Command, string>> = {
                                   --corpus-digest <digest>
                                   [--isolation-manifest <path>] [--evaluator-configuration <path>]
                                   [--private-manifest <path>] [--corpus-root <dir>]
-                                  [--designated-oracle <O-id>] [--scored-at <timestamp>]
-                                  [--out <target>] [--strict]
+                                  [--designated-oracle <O-id>] [--oracle-scope <contract|probe>]
+                                  [--scored-at <timestamp>] [--out <target>] [--strict]
 
   A verdict requires --isolation-manifest and --evaluator-configuration.
   Argument parsing accepts either absence. With otherwise valid, resolvable
@@ -235,6 +236,11 @@ const COMMAND_USAGE: Readonly<Record<Command, string>> = {
                                      it must be listed by the probe's behavior and declared by the
                                      contract, or the command exits 64; absent, a behavior listing
                                      exactly one oracle designates it and any other count designates none
+  --oracle-scope <contract|probe>   the oracles the probe answers to: contract (default) scores every
+                                     oracle the contract declares; probe scores only the oracles of the
+                                     probe's own behavior and its defects' behaviors, for a run that
+                                     executed only their steps, and records every other oracle as out
+                                     of scope; exits 64 when probe selects no declared oracle
   --scored-at <timestamp>           the RFC 3339 UTC instant a contract waiver's expiresAt is tested
                                      against, such as 2026-11-19T12:00:00Z; absent, the system clock
                                      at the time of the run. Not recorded in the artifact
@@ -463,7 +469,10 @@ async function runCommand(
 			environment.writeDiagnostic(renderError(error))
 			return { outcome: { kind: 'structural-failure' } }
 		}
-		if (error instanceof DesignatedOracleRefusal) {
+		if (
+			error instanceof DesignatedOracleRefusal ||
+			error instanceof OracleScopeRefusal
+		) {
 			environment.writeDiagnostic(renderUsage(error.message))
 			return { outcome: { kind: 'usage-error' } }
 		}
@@ -599,8 +608,14 @@ async function runScoreCommand(
 	application: ApplicationFacade,
 	target: string | null,
 ): Promise<RunResult> {
-	const { inputs, corpusDigest, corpusRoot, designatedOracle, scoredAt } =
-		invocation
+	const {
+		inputs,
+		corpusDigest,
+		corpusRoot,
+		designatedOracle,
+		oracleScope,
+		scoredAt,
+	} = invocation
 	const records = await Promise.all(
 		(inputs.record ?? []).map(
 			async (source) =>
@@ -671,6 +686,7 @@ async function runScoreCommand(
 		...(designatedOracle === null
 			? {}
 			: { designatedOracleId: designatedOracle }),
+		...(oracleScope === null ? {} : { oracleScope }),
 		port: corpusRoot === null ? undefined : environment.corpusPort(corpusRoot),
 		// A pinned instant needs no effect, so it is built here; only the
 		// system clock is the environment's.

@@ -366,8 +366,20 @@ describe('the Consistency Conventions, extended rather than restarted', () => {
 	// the key existed. Making it required would break every contract written
 	// against an earlier release for a default that equals the behavior they
 	// already had.
+	//
+	// Three more keys are exempt on the same reasoning. A scoring policy's
+	// `cleanControlTolerance` absent is zero tolerance, the strictest a clean
+	// control can be held to. An evidence artifact's `cleanControl` (on a
+	// reduction and on the strength block) and `oracleScope` are written only
+	// when the policy declares a tolerance or the caller declares a probe scope,
+	// and their absence states the strictest reading: no false positive was
+	// tolerated, and every declared oracle was scored. Requiring any of them
+	// would break every policy and evidence artifact an earlier release wrote,
+	// for a default that equals what those documents already meant.
 	const OPTIONAL_KEYS: Readonly<Record<string, readonly string[]>> = {
 		'eval-contract': ['stateResetPointers'],
+		'scoring-policy': ['cleanControlTolerance'],
+		'evidence-artifact': ['cleanControl', 'oracleScope'],
 	}
 
 	it.each(Object.entries(INTERCHANGE_ARTIFACTS))(

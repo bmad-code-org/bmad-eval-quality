@@ -86,9 +86,30 @@ export const emit: EmitStage<ScoredOutcomesAndVerdict> = (
 			? `${unreachedOracles.map((outcome) => outcome.oracleId).join(', ')} resolved unreached.`
 			: null,
 		comparable ? null : 'The vector is reported and marked non-comparable.',
+		scored.oracleScope === null
+			? null
+			: `Scored against the oracles of ${scored.oracleScope.behaviorIds.join(', ')} alone${
+					scored.oracleScope.outOfScopeOracleIds.length === 0
+						? ''
+						: `; ${scored.oracleScope.outOfScopeOracleIds.join(', ')} out of scope`
+				}.`,
 	]
 		.filter((part): part is string => part !== null)
 		.join(' ')
+	// The clean control's counts beside the vector it never enters: copied
+	// from the reduction, so the two cannot say different things.
+	const cleanControlReduction = scored.reducedProbeOutcomes.find(
+		(outcome) => outcome.probeId === scored.probe.probeId,
+	)?.cleanControl
+	const cleanControl =
+		cleanControlReduction === undefined
+			? undefined
+			: {
+					tolerance: cleanControlReduction.tolerance,
+					falsePositiveCount: cleanControlReduction.falsePositiveCount,
+					validCount: scored.trialSetResult.validCount,
+					withinTolerance: cleanControlReduction.withinTolerance,
+				}
 	const vector = buildStrengthVector(
 		scored.sealedProbes.admitted,
 		new Map([[scored.probe.probeId, scored.trialSetResult]]),
@@ -139,6 +160,7 @@ export const emit: EmitStage<ScoredOutcomesAndVerdict> = (
 			vector,
 			comparable,
 			note: strengthNote,
+			...(cleanControl === undefined ? {} : { cleanControl }),
 		},
 		remediation: {
 			// AD-12's REMEDIATION count, distinct from this artifact's own root
@@ -153,6 +175,15 @@ export const emit: EmitStage<ScoredOutcomesAndVerdict> = (
 			// reused from the assessment, never recomputed here.
 			lineageChain: scored.assessment.remediationState,
 		},
+		...(scored.oracleScope === null
+			? {}
+			: {
+					oracleScope: {
+						behaviorIds: [...scored.oracleScope.behaviorIds],
+						scoredOracleIds: [...scored.oracleScope.scoredOracleIds],
+						outOfScopeOracleIds: [...scored.oracleScope.outOfScopeOracleIds],
+					},
+				}),
 	}
 
 	/**
@@ -254,6 +285,10 @@ function validateAssembledArtifact(
 		const agreesWithScoredReduction =
 			reduced !== undefined &&
 			reduced.catchThreshold === scored.policy.catchThreshold &&
+			reduced.cleanControl?.tolerance ===
+				(scored.probe.expectedClean
+					? scored.policy.cleanControlTolerance
+					: undefined) &&
 			reduced.exercised === expected.exercised &&
 			reduced.caught === expected.caught &&
 			reduced.validCount === expected.validCount &&

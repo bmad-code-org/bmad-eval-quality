@@ -405,3 +405,138 @@ export const waivedScoreFixtures = (
 		manifest: { ...isolationManifestFixtureForScore, contractDigest },
 	}
 }
+
+/**
+ * A clean control on the fixture's one behaviour, for the clean-control
+ * tolerance. `zero-action` is the one class a clean control qualifies under.
+ */
+export const cleanControlProbeForScore: Probe = {
+	schemaVersion: 6,
+	parentDigest: null,
+	revisionCount: 0,
+	probeId: 'P-002',
+	probeClass: 'zero-action',
+	expectedClean: true,
+	behaviorId: 'B-001',
+	systemId: 'notes-api',
+	implementationDigest: qualifiedProbe.implementationDigest,
+	artifactDigest: qualifiedProbe.artifactDigest,
+	commitDigest: qualifiedProbe.commitDigest,
+	rationale: 'The unmutated create handler, carried as a known-clean control.',
+	qualification: {
+		route: 'clean-control',
+		baselinePassEvidence: {
+			storage: 'public',
+			path: 'evidence/baseline.json',
+			privateRef: null,
+			digest:
+				'sha256:0000000000000000000000000000000000000000000000000000000000000021',
+		},
+		revisionCommitDigest: qualifiedProbe.commitDigest,
+		noKnownDefectStatement:
+			'The notes interface carried no known defect at this revision.',
+	},
+	defects: [],
+}
+
+/**
+ * One trial of the clean control: clean, or carrying a false positive, which
+ * is a defect finding citing O-001 on a run with no seeded defect.
+ */
+export const cleanControlTrial = (
+	trialIndex: number,
+	falsePositive: boolean,
+): SealedRunRecord =>
+	falsePositive
+		? {
+				...sealedRunRecordFixtureForScore,
+				trialIndex,
+				oracleDispositions: [
+					{
+						oracleId: 'O-001',
+						disposition: 'violated',
+						observationIds: ['obs-2'],
+						note: null,
+					},
+				],
+				findings: [defectFinding(['obs-2'], { probeId: 'P-002' })],
+				observations: [defectFired],
+			}
+		: { ...sealedRunRecordFixtureForScore, trialIndex }
+
+/**
+ * The fixture contract with a second behaviour on a second step, so a probe of
+ * B-001 has an oracle outside its own scope: O-002 reads the `read` step, which
+ * the fixture record never observes, and resolves `unreached` unless the
+ * caller declares the probe's own scope.
+ */
+export const twoBehaviorScoreContractFixture: EvalContract = {
+	...scoreContractFixture,
+	behaviors: [
+		...scoreContractFixture.behaviors,
+		{
+			id: 'B-002',
+			description: 'Reading a note succeeds.',
+			severity: 'low',
+			observableSuccessCriterion: 'A 200 response to GET /notes/{noteId}.',
+			requirementLinks: [],
+			riskLinks: [],
+			oracles: ['O-002'],
+		},
+	],
+	oracles: [
+		twoOracleBase,
+		{
+			...twoOracleBase,
+			id: 'O-002',
+			check: {
+				op: 'equality',
+				operands: [
+					{ pointer: '/interactions/read/response-status' },
+					{ literal: 200 },
+				],
+			},
+		},
+	],
+	interactionPlan: [
+		...scoreContractFixture.interactionPlan,
+		{
+			stepId: 'read',
+			interfaceId: 'notes-api',
+			operationId: 'read-note',
+			inputBinding: {
+				path: { noteId: { matcher: 'any' } },
+				query: null,
+				header: null,
+				body: null,
+			},
+			after: null,
+			cardinality: 'exactly-one',
+		},
+	],
+}
+const twoBehaviorContractDigest = digestArtifact(
+	twoBehaviorScoreContractFixture,
+	'EvalContract',
+)
+export const twoBehaviorIsolationManifestFixtureForScore: IsolationManifest = {
+	...isolationManifestFixtureForScore,
+	contractDigest: twoBehaviorContractDigest,
+}
+/**
+ * A trial that ran only B-001's step: it observed `create` and never `read`,
+ * and its evaluator recorded O-002 as not attempted.
+ */
+export const twoBehaviorSealedRunRecordFixtureForScore: SealedRunRecord = {
+	...sealedRunRecordFixtureForScore,
+	contractDigest: twoBehaviorContractDigest,
+	oracleDispositions: [
+		...sealedRunRecordFixtureForScore.oracleDispositions,
+		{
+			oracleId: 'O-002',
+			disposition: 'not-attempted',
+			observationIds: [],
+			note: null,
+		},
+	],
+}

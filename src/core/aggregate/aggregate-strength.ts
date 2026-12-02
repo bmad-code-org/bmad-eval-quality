@@ -28,7 +28,8 @@
  *   release's own. A caller that kept each artifact's digest when it scored
  *   the probe binds the set by comparing against `inputs`.
  * - the artifacts must agree with each other: unique probes, one scoring
- *   version, one evidence basis, one minimum trial count, one catch threshold.
+ *   version, one evidence basis, one minimum trial count, one catch threshold,
+ *   and one clean-control tolerance on every clean control.
  *   Each artifact's own `comparabilityKey` covers its one probe, so those
  *   differ by construction and are not compared across artifacts; the
  *   scoring version carries the scoring policy digest and is.
@@ -164,6 +165,65 @@ function verifyInput(artifact: EvidenceArtifact, index: number): VerifiedInput {
 		)
 	}
 
+	const strengthCleanControl = artifact.strength.cleanControl
+	const reducedCleanControl = reduced.cleanControl
+	if (
+		(strengthCleanControl === undefined) !==
+			(reducedCleanControl === undefined) ||
+		(strengthCleanControl !== undefined &&
+			reducedCleanControl !== undefined &&
+			(strengthCleanControl.tolerance !== reducedCleanControl.tolerance ||
+				strengthCleanControl.falsePositiveCount !==
+					reducedCleanControl.falsePositiveCount ||
+				strengthCleanControl.validCount !== reduced.validCount ||
+				strengthCleanControl.withinTolerance !==
+					reducedCleanControl.withinTolerance))
+	) {
+		inconsistent(
+			path,
+			`strength.cleanControl is not what the probe's own reduction records (${probeId})`,
+		)
+	}
+	const scope = artifact.oracleScope
+	if (scope !== undefined) {
+		const scored = new Set(scope.scoredOracleIds)
+		const overlap = scope.outOfScopeOracleIds.filter((id) => scored.has(id))
+		if (overlap.length > 0) {
+			inconsistent(
+				path,
+				`oracleScope names ${overlap.join(', ')} both in and out of scope (${probeId})`,
+			)
+		}
+		const stray = artifact.outcomes.find(
+			(outcome) => !scored.has(outcome.oracleId),
+		)
+		if (stray !== undefined) {
+			inconsistent(
+				path,
+				`outcomes carry ${stray.oracleId}, which oracleScope does not score (${probeId})`,
+			)
+		}
+		// `score` resolves every scored oracle in every trial, so a scored oracle
+		// with no outcome in some completed trial was dropped from the evidence,
+		// and its absence would pass for an oracle that was never unreached.
+		const resolved = new Set(
+			artifact.outcomes.map(
+				(outcome) => `${outcome.trialIndex}\u0000${outcome.oracleId}`,
+			),
+		)
+		for (const trialIndex of artifact.trials.completedAttempts) {
+			const missing = scope.scoredOracleIds.find(
+				(oracleId) => !resolved.has(`${trialIndex}\u0000${oracleId}`),
+			)
+			if (missing !== undefined) {
+				inconsistent(
+					path,
+					`oracleScope scores ${missing}, which has no outcome in trial ${trialIndex} (${probeId})`,
+				)
+			}
+		}
+	}
+
 	const classes = STRENGTH_VECTOR_CLASSES.filter(
 		(name) => artifact.strength.vector[name] !== null,
 	)
@@ -294,6 +354,26 @@ export const aggregateStrength: AggregateStage = (
 			disagree(
 				input.path,
 				`catchThreshold ${reduced.catchThreshold} (${input.probeId}) is not the supplied policy's catchThreshold ${policy.catchThreshold}`,
+			)
+		}
+		// A recorded tolerance is the policy's own, and an artifact whose outcomes
+		// show it scored a clean control carries one whenever the policy declares
+		// it. A clean control that resolved neither clean-control state carries
+		// no such sign, so its tolerance is held to the policy alone.
+		const recordedTolerance = reduced.cleanControl?.tolerance
+		const scoredCleanControl = artifact.outcomes.some((outcome) =>
+			CLEAN_CONTROL_ONLY_STATES.has(outcome.state),
+		)
+		if (
+			(recordedTolerance !== undefined &&
+				recordedTolerance !== policy.cleanControlTolerance) ||
+			(recordedTolerance === undefined &&
+				scoredCleanControl &&
+				policy.cleanControlTolerance !== undefined)
+		) {
+			disagree(
+				input.path,
+				`cleanControlTolerance ${recordedTolerance ?? 'absent'} (${input.probeId}) is not the supplied policy's cleanControlTolerance ${policy.cleanControlTolerance ?? 'absent'}`,
 			)
 		}
 	}

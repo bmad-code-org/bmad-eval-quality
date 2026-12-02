@@ -5,12 +5,16 @@
  * row, mutated one field at a time -- see `fixtures/score-fixtures.ts`.
  */
 
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { POLICY } from '../../scripts/worked-example-shared.ts'
 import {
 	DesignatedOracleRefusal,
+	OracleScopeRefusal,
 	runScore,
 } from '../../src/application/score.ts'
+import { serializeArtifact } from '../../src/application/serialize.ts'
 import * as emitModule from '../../src/core/emit/emit.ts'
 import * as ingestModule from '../../src/core/ingest/index.ts'
 import { EVAL_CONTRACT_SCHEMA_VERSION } from '../../src/core/schemas/eval-contract.ts'
@@ -51,6 +55,8 @@ import {
 	defectFired,
 } from '../score/fixtures/probe-witness.ts'
 import {
+	cleanControlProbeForScore,
+	cleanControlTrial,
 	corpusDigestFixture,
 	evaluatorConfigurationFixture,
 	isolationManifestBytes,
@@ -64,6 +70,9 @@ import {
 	scoreProbeFixture,
 	scoringPolicyFixtureForScore,
 	sealedRunRecordFixtureForScore,
+	twoBehaviorIsolationManifestFixtureForScore,
+	twoBehaviorScoreContractFixture,
+	twoBehaviorSealedRunRecordFixtureForScore,
 	twoOracleIsolationManifestFixtureForScore,
 	twoOracleScoreContractFixture,
 	twoOracleSealedRunRecordFixtureForScore,
@@ -71,6 +80,15 @@ import {
 	waivedScoreFixtures,
 	waiversNaming,
 } from './fixtures/score-fixtures.ts'
+
+const PRE_TOLERANCE_ARTIFACTS: Readonly<Record<string, string>> = JSON.parse(
+	readFileSync(
+		fileURLToPath(
+			new URL('./fixtures/pre-tolerance-artifacts.json', import.meta.url),
+		),
+		'utf8',
+	),
+)
 
 /** A hand-written fake, never the real adapter (AD-30). */
 const fakeCorpusPort = (
@@ -1214,5 +1232,241 @@ describe('runScore: a caller-named designated oracle', () => {
 		await expect(
 			twoOracle({ contract: undeclared, designatedOracleId: 'O-002' }),
 		).rejects.toThrow(/declares no oracle O-002/)
+	})
+})
+
+describe("runScore: a clean control under the policy's cleanControlTolerance", () => {
+	// The false positive resolves from a `critical` defect finding, above the
+	// fixture policy's `material` floor, so an untolerated one is FAIL.
+	const cleanControl = (
+		falsePositiveTrials: readonly number[],
+		cleanControlTolerance?: number,
+	) =>
+		run({
+			record: [1, 2, 3, 4, 5].map((trialIndex) =>
+				cleanControlTrial(trialIndex, falsePositiveTrials.includes(trialIndex)),
+			),
+			probe: cleanControlProbeForScore,
+			policy:
+				cleanControlTolerance === undefined
+					? scoringPolicyFixtureForScore
+					: { ...scoringPolicyFixtureForScore, cleanControlTolerance },
+		})
+
+	it('one false positive in five valid trials within 0.2 is PASS, with the false positive listed in the basis', async () => {
+		const result = await cleanControl([5], 0.2)
+		expect(result.ladder.verdict).toBe('PASS')
+		expect(result.artifact?.verdictBasis).toEqual([
+			'oracle O-001 resolved false-positive in trial 5, within the clean-control tolerance: 1 of 5 valid trials carried a false positive, at or below 0.2',
+		])
+		expect(result.artifact?.outcomes.map((outcome) => outcome.state)).toContain(
+			'false-positive',
+		)
+		expect(result.artifact?.reducedProbeOutcomes[0]?.cleanControl).toEqual({
+			tolerance: 0.2,
+			falsePositiveTrials: [5],
+			falsePositiveCount: 1,
+			withinTolerance: true,
+		})
+		expect(result.artifact?.strength.cleanControl).toEqual({
+			tolerance: 0.2,
+			falsePositiveCount: 1,
+			validCount: 5,
+			withinTolerance: true,
+		})
+	})
+
+	it('two false positives in five exceed 0.2: the verdict moves exactly as it does with no tolerance, and the counts are still recorded', async () => {
+		const tolerated = await cleanControl([2, 5], 0.2)
+		const strict = await cleanControl([2, 5])
+		expect(tolerated.ladder.verdict).toBe('FAIL')
+		expect(tolerated.ladder.basis).toEqual(strict.ladder.basis)
+		expect(tolerated.artifact?.reducedProbeOutcomes[0]?.cleanControl).toEqual({
+			tolerance: 0.2,
+			falsePositiveTrials: [2, 5],
+			falsePositiveCount: 2,
+			withinTolerance: false,
+		})
+	})
+
+	it('without the policy field a single false positive moves the verdict, and the artifact carries no clean-control key', async () => {
+		const result = await cleanControl([5])
+		expect(result.ladder.verdict).toBe('FAIL')
+		expect(result.ladder.basis).toEqual([
+			'oracle O-001 resolved false-positive at or above the severity floor',
+		])
+		expect(result.artifact?.reducedProbeOutcomes[0]).not.toHaveProperty(
+			'cleanControl',
+		)
+		expect(result.artifact?.strength).not.toHaveProperty('cleanControl')
+	})
+
+	it('a tolerance of 0 is the zero tolerance a policy without the field has, recorded', async () => {
+		const zero = await cleanControl([5], 0)
+		const absent = await cleanControl([5])
+		expect(zero.ladder).toEqual(absent.ladder)
+		expect(
+			zero.artifact?.reducedProbeOutcomes[0]?.cleanControl?.withinTolerance,
+		).toBe(false)
+	})
+
+	it('a clean run under a declared tolerance is PASS with an empty basis', async () => {
+		const result = await cleanControl([], 0.2)
+		expect(result.ladder).toEqual({
+			verdict: 'PASS',
+			exitCode: 0,
+			strictPromotable: true,
+			basis: [],
+		})
+		expect(result.artifact?.strength.cleanControl?.falsePositiveCount).toBe(0)
+	})
+
+	it('a seeded probe never carries the tolerance: its reduction and strength are what a policy without it gives', async () => {
+		const withTolerance = await run({
+			policy: { ...scoringPolicyFixtureForScore, cleanControlTolerance: 0.2 },
+		})
+		expect(withTolerance.artifact?.reducedProbeOutcomes[0]).not.toHaveProperty(
+			'cleanControl',
+		)
+		expect(withTolerance.artifact?.strength).not.toHaveProperty('cleanControl')
+		expect(withTolerance.ladder).toEqual((await run()).ladder)
+	})
+
+	// Each artifact was serialized by 10.1.3, the release before either field
+	// existed, over these same fixtures and the fixed clock.
+	it.each([
+		['seeded probe', () => run()],
+		[
+			'clean control with one false positive',
+			() =>
+				run({
+					record: [1, 2, 3, 4, 5].map((trialIndex) =>
+						cleanControlTrial(trialIndex, trialIndex === 5),
+					),
+					probe: cleanControlProbeForScore,
+				}),
+		],
+		[
+			'two behaviours, every oracle scored',
+			() =>
+				run({
+					record: twoBehaviorSealedRunRecordFixtureForScore,
+					manifest: twoBehaviorIsolationManifestFixtureForScore,
+					contract: twoBehaviorScoreContractFixture,
+				}),
+		],
+	] as const)(
+		'%s: a policy without the field and no declared scope serialize byte-identically to the release before them',
+		async (name, score) => {
+			const { artifact } = await score()
+			expect(artifact).not.toBeNull()
+			const serialized = serializeArtifact(artifact, 'EvidenceArtifact')
+			expect(serialized).not.toContain('cleanControl')
+			expect(serialized).not.toContain('oracleScope')
+			expect(serialized).toBe(PRE_TOLERANCE_ARTIFACTS[name])
+		},
+	)
+})
+
+describe('runScore: a caller-declared probe scope', () => {
+	const scoped = (overrides: Partial<Parameters<typeof runScore>[0]> = {}) =>
+		run({
+			record: twoBehaviorSealedRunRecordFixtureForScore,
+			manifest: twoBehaviorIsolationManifestFixtureForScore,
+			contract: twoBehaviorScoreContractFixture,
+			...overrides,
+		})
+
+	it('scored against every oracle, the oracle of the step that never ran resolves unreached and the vector is non-comparable', async () => {
+		const result = await scoped()
+		expect(result.ladder.verdict).toBe('CONCERNS')
+		expect(result.ladder.basis).toEqual(['oracle O-002 resolved unreached'])
+		expect(result.artifact?.strength.comparable).toBe(false)
+		expect(result.artifact).not.toHaveProperty('oracleScope')
+	})
+
+	it("scored against the probe's own behaviours, that oracle is recorded out of scope and moves neither the verdict nor comparability", async () => {
+		const result = await scoped({ oracleScope: 'probe' })
+		expect(result.ladder).toEqual({
+			verdict: 'PASS',
+			exitCode: 0,
+			strictPromotable: true,
+			basis: [],
+		})
+		expect(result.artifact?.strength.comparable).toBe(true)
+		expect(result.artifact?.oracleScope).toEqual({
+			behaviorIds: ['B-001'],
+			scoredOracleIds: ['O-001'],
+			outOfScopeOracleIds: ['O-002'],
+		})
+		expect(
+			result.artifact?.outcomes.map((outcome) => outcome.oracleId),
+		).toEqual(['O-001'])
+		expect(result.artifact?.strength.note).toContain('O-002 out of scope')
+	})
+
+	it('a trial that recorded nothing for the out-of-scope oracle scores the same under the probe scope, and Invalid under the contract scope', async () => {
+		const record = {
+			...twoBehaviorSealedRunRecordFixtureForScore,
+			oracleDispositions:
+				twoBehaviorSealedRunRecordFixtureForScore.oracleDispositions.filter(
+					(entry) => entry.oracleId === 'O-001',
+				),
+		}
+		expect(
+			(await scoped({ record, oracleScope: 'probe' })).ladder.verdict,
+		).toBe('PASS')
+		expect((await scoped({ record })).ladder.verdict).toBeNull()
+	})
+
+	it('contract is the default, so naming it yields the artifact omission yields', async () => {
+		expect(
+			JSON.stringify((await scoped({ oracleScope: 'contract' })).artifact),
+		).toBe(JSON.stringify((await scoped()).artifact))
+	})
+
+	it('the scope enters neither the scoring version nor the comparability key', async () => {
+		const narrowed = await scoped({ oracleScope: 'probe' })
+		const whole = await scoped()
+		expect(narrowed.artifact?.scoringVersion).toBe(
+			whole.artifact?.scoringVersion,
+		)
+		expect(narrowed.artifact?.comparabilityKey).toBe(
+			whole.artifact?.comparabilityKey,
+		)
+	})
+
+	it('a probe whose behaviours list no declared oracle is refused before any score work', async () => {
+		const contract = {
+			...scoreContractFixture,
+			behaviors: scoreContractFixture.behaviors.map((behavior) => ({
+				...behavior,
+				oracles: ['O-009'],
+			})),
+		}
+		const scoreSpy = vi.spyOn(scoreModule, 'score')
+		try {
+			const refusal: unknown = await run({
+				contract,
+				oracleScope: 'probe',
+			}).catch((error: unknown) => error)
+			expect(refusal).toBeInstanceOf(OracleScopeRefusal)
+			expect((refusal as Error).message).toBe(
+				"--oracle-scope probe selects no oracle: the probe's behaviors B-001 list no oracle the contract declares",
+			)
+			expect(scoreSpy).not.toHaveBeenCalled()
+		} finally {
+			vi.restoreAllMocks()
+		}
+	})
+
+	it('refuses a scope outside the two from an untyped caller', async () => {
+		const refusal: unknown = await run({
+			oracleScope: 'everything' as unknown as 'probe',
+		}).catch((error: unknown) => error)
+		expect(refusal).toBeInstanceOf(OracleScopeRefusal)
+		expect((refusal as Error).message).toBe(
+			'--oracle-scope "everything" is not one of contract, probe',
+		)
 	})
 })

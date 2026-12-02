@@ -75,8 +75,8 @@ Usage:
                                   --corpus-digest <digest>
                                   [--isolation-manifest <path>] [--evaluator-configuration <path>]
                                   [--private-manifest <path>] [--corpus-root <dir>]
-                                  [--designated-oracle <O-id>] [--scored-at <timestamp>]
-                                  [--out <target>] [--strict]
+                                  [--designated-oracle <O-id>] [--oracle-scope <contract|probe>]
+                                  [--scored-at <timestamp>] [--out <target>] [--strict]
 
   --record <path>                   a sealed trial record to ingest; repeat for each trial
   --contract <path>                 the compiled contract to score against
@@ -94,6 +94,11 @@ Usage:
                                      it must be listed by the probe's behavior and declared by the
                                      contract, or the command exits 64; absent, a behavior listing
                                      exactly one oracle designates it and any other count designates none
+  --oracle-scope <contract|probe>   the oracles the probe answers to: contract (default) scores every
+                                     oracle the contract declares; probe scores only the oracles of the
+                                     probe's own behavior and its defects' behaviors, for a run that
+                                     executed only their steps, and records every other oracle as out
+                                     of scope; exits 64 when probe selects no declared oracle
   --scored-at <timestamp>           the RFC 3339 UTC instant a contract waiver's expiresAt is tested
                                      against, such as 2026-11-19T12:00:00Z; absent, the system clock
                                      at the time of the run. Not recorded in the artifact
@@ -114,6 +119,16 @@ The flag is accepted only when the probe's behavior lists the oracle and the con
 A value that is not an oracle identifier (`O-` followed by at least three digits) and a flag given twice, even with the same value, exit `64` too.
 Naming the one oracle a single-oracle behavior lists gives the same artifact as omitting the flag.
 The designation leaves no field of its own in the artifact: the vote it selects is in `reducedProbeOutcomes[].trialVotes`, and every oracle's own state stays in `outcomes`.
+
+`--oracle-scope` declares which oracles the probe answers to.
+`contract`, the default, scores the probe against every oracle the contract declares, and an oracle whose steps the trials never observed resolves `unreached`, an evidence condition that holds the verdict at CONCERNS and marks the strength vector non-comparable.
+`probe` scores the probe against the oracles of the behaviors it discharges: its own `behaviorId` and each seeded defect's.
+Use it when the harness deliberately ran only the steps those oracles read, so the other oracles were never meant to be reached.
+Every other declared oracle is recorded in the artifact's `oracleScope.outOfScopeOracleIds` and resolves no state, so it moves neither the verdict nor `strength.comparable`.
+The scope is derived from the probe and the contract, never named oracle by oracle, so a caller cannot pick which oracles a probe answers to.
+A `probe` scope whose behaviors list no oracle the contract declares exits `64` before any scoring starts, and a value other than `contract` or `probe` exits `64` before any input is read.
+Naming `contract` gives the same artifact as omitting the flag.
+The scope enters neither the scoring version nor the comparability key: the artifact's `oracleScope` field records it.
 
 `--scored-at` pins the scoring instant, the time a contract waiver's `expiresAt` is tested against.
 A waiver applies while its `expiresAt` is strictly after that instant, so a waiver expiring at the pinned instant itself has expired.
@@ -315,6 +330,8 @@ Eleven of the thirteen artifacts carry one. Nine have an in-package reader that 
 `aggregateStrength({ evidence, floors, policy })` is the entry point the `aggregate-strength` command calls. `evidence` is the run's per-probe `EvidenceArtifact` values in any order, `floors` is a `StrengthFloors` value, and `policy` is the `ScoringPolicy` the run was scored under. The version it records is the package's own, and no caller supplies one. It is synchronous and returns a `StrengthAggregate`. An input that does not parse throws `RuntimeFault` with code `schema-parse-failure` and `artifactPath` `EvidenceArtifact[]`, `StrengthFloors`, or `ScoringPolicy`, an evidence artifact or a scoring policy stamped with another `schemaVersion` throws `schema-version-mismatch` at `EvidenceArtifact[N].schemaVersion` or `ScoringPolicy.schemaVersion`, read before its shape so a stale artifact is named as one, and a set whose artifacts disagree or contradict themselves throws `AggregationRefusal` with one of `AGGREGATION_REFUSAL_CODES`, carrying the same `code` and `artifactPath` as `StructuralFailure` and sharing its exit code in the CLI.
 
 `runScore` takes an optional `designatedOracleId`, the library form of `--designated-oracle`. An identifier the probe's behavior does not list, or the contract does not declare, makes it throw `DesignatedOracleRefusal` before any scoring starts, and the CLI maps that refusal to exit `64`.
+
+`runScore` takes an optional `oracleScope`, `'contract'` or `'probe'`, the library form of `--oracle-scope`. A `'probe'` scope whose behaviors list no declared oracle, or any other value, makes it throw `OracleScopeRefusal` before any scoring starts, and the CLI maps that refusal to exit `64`.
 
 `compareDominance` is AD-7's four-valued relation over two scored results. It takes two `ComparableResult` values and a `Severity` floor and answers one of `DOMINANCE_RELATIONS`: `a-dominates-b`, `b-dominates-a`, `equivalent`, or `incomparable`. `ComparableResult`, `DominanceRelationValue`, and `Severity` ship as type-only exports beside it. A comparable result includes `scoredProbeId`, `outcomes`, `trials`, and `reducedProbeOutcomes`; `trials.completedAttempts` retains the exact trial identities, while each reduction retains the selected `trialVotes` and `catchThreshold` needed for exact recomputation. The comparison returns `incomparable` when the reduction contradicts its probe identity, trial identities, votes, counts, severity, invalidated attempts, or detailed trial evidence. It re-derives no strength vector and reads no port, corpus, or clock.
 
