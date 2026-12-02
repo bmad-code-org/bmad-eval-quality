@@ -10,6 +10,8 @@ body.
 
 ## [Unreleased]
 
+## [10.2.0] - 2026-12-02
+
 ### Added
 
 - `ScoringPolicy.cleanControlTolerance`, an optional fraction in `0 <= t < 1`, the clean-control counterpart of `catchThreshold`. A clean control whose false-positive trials are at most that fraction of its valid trials (`falsePositiveCount / validCount <= cleanControlTolerance`) no longer resolves FAIL or CONCERNS for them. Every `false-positive` outcome keeps its state, and the verdict basis lists each tolerated one after the deciding rung's reasons, PASS included. The reduction and the strength block carry a `cleanControl` record with the tolerance, the false-positive trials and count, and the decision. Absent, a clean control tolerates no false positive as before, and the policy and every evidence artifact keep their bytes and their `schemaVersion`.
