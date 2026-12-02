@@ -1608,3 +1608,61 @@ export const UNION_BRANCH_FIXTURES = [
 		value: contractScoringEvidenceArtifact as unknown,
 	},
 ] as const
+
+/**
+ * One positive fixture per optional key, the keys `artifact-registry.test.ts`
+ * exempts from "no key is optional". The primary accept fixtures omit them, as
+ * every document an earlier release wrote does, so without these no seed
+ * reaches the keywords under an optional key and the mutation sweep could not
+ * protect them.
+ */
+const toleratedCleanControl = {
+	tolerance: 0.2,
+	falsePositiveTrials: [3],
+	falsePositiveCount: 1,
+	withinTolerance: true,
+}
+
+const scopedOracles = {
+	behaviorIds: ['B-001'],
+	scoredOracleIds: ['O-001'],
+	outOfScopeOracleIds: ['O-002', 'O-003'],
+}
+
+const withOptionalEvidenceKeys = (
+	artifact: EvidenceArtifact,
+): EvidenceArtifact => ({
+	...artifact,
+	reducedProbeOutcomes: artifact.reducedProbeOutcomes.map((reduced) => ({
+		...reduced,
+		cleanControl: toleratedCleanControl,
+	})),
+	strength: {
+		...artifact.strength,
+		cleanControl: {
+			tolerance: 0.2,
+			falsePositiveCount: 1,
+			validCount: 5,
+			withinTolerance: true,
+		},
+	},
+	oracleScope: scopedOracles,
+})
+
+export const OPTIONAL_KEY_FIXTURES = [
+	{
+		id: 'scoring-policy/clean-control-tolerance',
+		artifact: 'scoring-policy',
+		value: { ...scoringPolicyFixture, cleanControlTolerance: 0.2 } as unknown,
+	},
+	{
+		id: 'evidence-artifact/production-optional-keys',
+		artifact: 'evidence-artifact',
+		value: withOptionalEvidenceKeys(productionEvidenceArtifact) as unknown,
+	},
+	{
+		id: 'evidence-artifact/contract-scoring-optional-keys',
+		artifact: 'evidence-artifact',
+		value: withOptionalEvidenceKeys(contractScoringEvidenceArtifact) as unknown,
+	},
+] as const

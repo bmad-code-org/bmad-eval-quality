@@ -12,6 +12,7 @@ import {
 	PRODUCTION_LADDER,
 	resolveContractVerdict,
 	resolveProductionVerdict,
+	type ScoredOutcome,
 } from '../../src/core/score/ladder.ts'
 import { ladderDecisionTable } from '../../src/core/score/ladder-table.ts'
 import {
@@ -693,6 +694,125 @@ describe('resolveProductionVerdict / resolveContractVerdict', () => {
 		const resolution = resolveProductionVerdict(productionOf(body))
 		expect(resolution.verdict).toBe('FAIL')
 		expect(resolution.exitCode).toBe(2)
+	})
+})
+
+describe("a clean control's false positive within the declared tolerance", () => {
+	const falsePositive = (oracleId = 'oracle-1'): ScoredOutcome => ({
+		...neutralOutcome(),
+		oracleId,
+		resolution: {
+			...neutralResolution(),
+			rule: 'clean-control-false-positive',
+			state: 'false-positive',
+		},
+	})
+	const withCleanControl = (
+		withinTolerance: boolean,
+		overrides: Partial<ReturnType<typeof baseline>> = {},
+	) => ({
+		...baseline(),
+		outcomeState: {
+			...baseline().outcomeState,
+			outcomes: [falsePositive()],
+		},
+		cleanControl: {
+			tolerance: 0.2,
+			validCount: 5,
+			falsePositives: [{ oracleId: 'oracle-1', trialIndex: 4 }],
+			falsePositiveCount: 1,
+			withinTolerance,
+		},
+		...overrides,
+	})
+	const recordedLine =
+		'oracle oracle-1 resolved false-positive in trial 4, within the clean-control tolerance: 1 of 5 valid trials carried a false positive, at or below 0.2'
+
+	it.each([
+		[
+			'production',
+			(body: ReturnType<typeof baseline>) =>
+				resolveProductionVerdict(productionOf(body)),
+		],
+		[
+			'contract-scoring',
+			(body: ReturnType<typeof baseline>) =>
+				resolveContractVerdict(contractOf(body)),
+		],
+	])(
+		'%s: within tolerance is PASS, the false positive listed in the basis',
+		(_ladder, resolveOf) => {
+			expect(resolveOf(withCleanControl(true))).toEqual({
+				verdict: 'PASS',
+				exitCode: 0,
+				strictPromotable: true,
+				basis: [recordedLine],
+			})
+		},
+	)
+
+	it('beyond tolerance is FAIL on the same row a policy without tolerance fires, and records nothing', () => {
+		expect(
+			resolveProductionVerdict(productionOf(withCleanControl(false))),
+		).toEqual(
+			resolveProductionVerdict(
+				productionOf({ ...withCleanControl(false), cleanControl: null }),
+			),
+		)
+		expect(
+			resolveProductionVerdict(productionOf(withCleanControl(false))).basis,
+		).toEqual([
+			'oracle oracle-1 resolved false-positive at or above the severity floor',
+		])
+	})
+
+	it('the recorded line follows the reasons of whichever rung decided', () => {
+		const concerns = resolveProductionVerdict(
+			productionOf(
+				withCleanControl(true, { evaluatorRecommendation: 'CONCERNS' }),
+			),
+		)
+		expect(concerns.verdict).toBe('CONCERNS')
+		expect(concerns.basis).toEqual([
+			'evaluator recommendation CONCERNS',
+			recordedLine,
+		])
+		const invalid = resolveProductionVerdict(
+			productionOf(withCleanControl(true, { preflightPassed: false })),
+		)
+		expect(invalid.verdict).toBeNull()
+		expect(invalid.basis).toEqual([
+			'pre-flight verdict did not pass',
+			recordedLine,
+		])
+	})
+
+	it('tolerates only false-positive: another behavioural failure in the same set still moves the verdict', () => {
+		const body = withCleanControl(true)
+		const resolution = resolveProductionVerdict(
+			productionOf({
+				...body,
+				outcomeState: {
+					...body.outcomeState,
+					outcomes: [
+						falsePositive(),
+						{
+							...neutralOutcome(),
+							oracleId: 'oracle-2',
+							resolution: {
+								...neutralResolution(),
+								state: 'abstained' as const,
+							},
+						},
+					],
+				},
+			}),
+		)
+		expect(resolution.verdict).toBe('FAIL')
+		expect(resolution.basis).toEqual([
+			'oracle oracle-2 resolved abstained at or above the severity floor',
+			recordedLine,
+		])
 	})
 })
 

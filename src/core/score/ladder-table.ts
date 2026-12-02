@@ -58,7 +58,8 @@ const HEADER = [
 	'Each ladder is pure and total: every input value returns a defined resolution and nothing',
 	'throws. Precedence is Invalid, then FAIL, then CONCERNS, then WAIVED, then PASS. Within the',
 	'winning tier every condition that holds contributes to the basis; none is masked by another',
-	'that fired first.',
+	'that fired first. A `recorded` row decides no rung: its basis entries follow those of the rung',
+	'that decided, PASS included.',
 	'',
 	'The exit-code column names the rung, not `--strict`. Every CONCERNS row shows 0 because that is',
 	"the rung's own exit code before `--strict` runs; passing `--strict` promotes the resolution to 1,",
@@ -112,10 +113,16 @@ function ladderSection(
 	)
 	const conditionRows = ladderRows.map((conditionRow) => [
 		code(conditionRow.id),
-		conditionRow.rung === 'invalid' ? 'Invalid' : conditionRow.rung,
+		conditionRow.rung === 'invalid'
+			? 'Invalid'
+			: conditionRow.rung === 'recorded'
+				? 'recorded, decides no rung'
+				: conditionRow.rung,
 		conditionRow.guard,
 		conditionRow.evidenceCondition ? 'yes' : 'no',
-		String(LADDER_EXIT_CODES[conditionRow.rung]),
+		conditionRow.rung === 'recorded'
+			? 'none'
+			: String(LADDER_EXIT_CODES[conditionRow.rung]),
 	])
 	const rungCensus = census(
 		ladderKey,

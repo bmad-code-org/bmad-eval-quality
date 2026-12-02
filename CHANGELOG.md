@@ -10,6 +10,12 @@ body.
 
 ## [Unreleased]
 
+### Added
+
+- `ScoringPolicy.cleanControlTolerance`, an optional fraction in `0 <= t < 1`, the clean-control counterpart of `catchThreshold`. A clean control whose false-positive trials are at most that fraction of its valid trials (`falsePositiveCount / validCount <= cleanControlTolerance`) no longer resolves FAIL or CONCERNS for them. Every `false-positive` outcome keeps its state, and the verdict basis lists each tolerated one after the deciding rung's reasons, PASS included. The reduction and the strength block carry a `cleanControl` record with the tolerance, the false-positive trials and count, and the decision. Absent, a clean control tolerates no false positive as before, and the policy and every evidence artifact keep their bytes and their `schemaVersion`.
+- `score --oracle-scope <contract|probe>`, and `oracleScope` on `runScore`. `probe` scores the probe only against the oracles of the behaviors it discharges, its own and each seeded defect's, for a harness that ran only their steps. Every other oracle is recorded in the artifact's new `oracleScope` field and resolves no state, so it no longer reads `unreached` and moves neither the verdict nor `strength.comparable`. A scope that selects no declared oracle, or an unknown value, exits `64`; the library throws the new `OracleScopeRefusal`. `contract`, the default, scores every oracle as before.
+- `aggregate-strength` refuses a clean control whose recorded tolerance is not the supplied policy's, a strength block whose clean-control counts disagree with the reduction, and an `oracleScope` that does not account for the artifact's outcomes.
+
 ## [10.1.3] - 2026-11-27
 
 ### Changed

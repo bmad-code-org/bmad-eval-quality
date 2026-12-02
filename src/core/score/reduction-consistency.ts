@@ -4,7 +4,11 @@ import type {
 	TrialOutcome,
 	Trials,
 } from '../schemas/evidence-artifact.ts'
-import { reduceTrialSet } from './reduce-trials.ts'
+import {
+	falsePositivesOf,
+	reduceCleanControl,
+	reduceTrialSet,
+} from './reduce-trials.ts'
 
 export type ReductionConsistencyInput = {
 	readonly scoredProbeId: string | null
@@ -202,6 +206,41 @@ export function reductionConsistencyIssuesOf(
 				message:
 					'invalidatedAttempts must equal the selected trial-vote reduction',
 			})
+		}
+		if (reduced.cleanControl !== undefined) {
+			const { cleanControl } = reduced
+			const folded = reduceCleanControl(
+				reduced.trialVotes,
+				falsePositivesOf(details).map((entry) => entry.trialIndex),
+				cleanControl.tolerance,
+			)
+			const detailed = folded.falsePositiveTrials
+			if (
+				cleanControl.falsePositiveTrials.length !== detailed.length ||
+				cleanControl.falsePositiveTrials.some(
+					(trialIndex, position) => trialIndex !== detailed[position],
+				)
+			) {
+				issues.push({
+					path: [...base, 'cleanControl', 'falsePositiveTrials'],
+					message:
+						'falsePositiveTrials must name, ascending, every trial with a detailed false-positive outcome for the probe',
+				})
+			}
+			if (cleanControl.falsePositiveCount !== folded.falsePositiveCount) {
+				issues.push({
+					path: [...base, 'cleanControl', 'falsePositiveCount'],
+					message:
+						'falsePositiveCount must equal the trials with a detailed false-positive outcome',
+				})
+			}
+			if (cleanControl.withinTolerance !== folded.withinTolerance) {
+				issues.push({
+					path: [...base, 'cleanControl', 'withinTolerance'],
+					message:
+						'withinTolerance must equal the clean-control reduction of the selected votes',
+				})
+			}
 		}
 	}
 	for (const probeId of detailProbeIds) {

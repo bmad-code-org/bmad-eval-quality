@@ -60,6 +60,7 @@ describe('cli arguments: the three accepts (cases 1-3)', () => {
 			runId: null,
 			corpusDigest: null,
 			designatedOracle: null,
+			oracleScope: null,
 			corpusRoot: null,
 			scoredAt: null,
 			strictInputs: true,
@@ -86,6 +87,7 @@ describe('cli arguments: the three accepts (cases 1-3)', () => {
 			runId: null,
 			corpusDigest: null,
 			designatedOracle: null,
+			oracleScope: null,
 			corpusRoot: null,
 			scoredAt: null,
 			strictInputs: true,
@@ -114,6 +116,7 @@ describe('cli arguments: the three accepts (cases 1-3)', () => {
 			runId: 'R-1',
 			corpusDigest: null,
 			designatedOracle: null,
+			oracleScope: null,
 			corpusRoot: null,
 			scoredAt: null,
 			strictInputs: true,
@@ -515,6 +518,8 @@ describe('cli arguments: score (Story 8.4)', () => {
 				'/corpus',
 				'--designated-oracle',
 				'O-002',
+				'--oracle-scope',
+				'probe',
 				'--scored-at',
 				'2026-11-19T12:00:00Z',
 				'--out',
@@ -539,6 +544,7 @@ describe('cli arguments: score (Story 8.4)', () => {
 			corpusDigest:
 				'sha256:0000000000000000000000000000000000000000000000000000000000000001',
 			designatedOracle: 'O-002',
+			oracleScope: 'probe',
 			corpusRoot: '/corpus',
 			scoredAt: '2026-11-19T12:00:00Z',
 			strictInputs: true,
@@ -595,6 +601,55 @@ describe('cli arguments: score (Story 8.4)', () => {
 			expect(
 				parseUsageError([command, '--designated-oracle', 'O-001']).message,
 			).toContain('--designated-oracle')
+		}
+	})
+
+	it('--oracle-scope is optional and reads null when absent', () => {
+		expect(parseRun(['score', ...SCORE_REQUIRED]).oracleScope).toBeNull()
+	})
+
+	it('--oracle-scope takes contract or probe, in the space and the equals forms', () => {
+		expect(
+			parseRun(['score', ...SCORE_REQUIRED, '--oracle-scope', 'probe'])
+				.oracleScope,
+		).toBe('probe')
+		expect(
+			parseRun(['score', ...SCORE_REQUIRED, '--oracle-scope=contract'])
+				.oracleScope,
+		).toBe('contract')
+	})
+
+	it('--oracle-scope refuses any other value, naming the two it takes', () => {
+		expect(
+			parseUsageError(['score', ...SCORE_REQUIRED, '--oracle-scope', 'all'])
+				.message,
+		).toBe('--oracle-scope "all" is not one of contract, probe')
+	})
+
+	it('--oracle-scope given twice with different values is a usage error', () => {
+		expect(
+			parseUsageError([
+				'score',
+				...SCORE_REQUIRED,
+				'--oracle-scope',
+				'probe',
+				'--oracle-scope=contract',
+			]).message,
+		).toBe(
+			'--oracle-scope given twice with different values, "probe" and "contract"',
+		)
+	})
+
+	it('no other command takes --oracle-scope', () => {
+		for (const command of [
+			'compile',
+			'seal',
+			'preflight',
+			'aggregate-strength',
+		]) {
+			expect(
+				parseUsageError([command, '--oracle-scope', 'probe']).message,
+			).toContain('--oracle-scope')
 		}
 	})
 

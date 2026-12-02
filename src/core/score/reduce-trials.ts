@@ -155,3 +155,82 @@ export function reduceTrialSet(
 	const caught = exercised && caughtCount / validCount > catchThreshold
 	return { exercised, caught, validCount, caughtCount, invalidatedAttempts }
 }
+
+/**
+ * Every `false-positive` among a probe's detailed outcomes, one entry per
+ * oracle and trial, in the order given. Named here, beside the reducer that
+ * weighs them, so the stage that scores and the check that re-reads a stored
+ * artifact select them one way.
+ */
+export function falsePositivesOf(
+	outcomes: readonly {
+		readonly oracleId: string
+		readonly trialIndex: number
+		readonly state: string
+	}[],
+): readonly { readonly oracleId: string; readonly trialIndex: number }[] {
+	return outcomes
+		.filter((outcome) => outcome.state === 'false-positive')
+		.map((outcome) => ({
+			oracleId: outcome.oracleId,
+			trialIndex: outcome.trialIndex,
+		}))
+}
+
+export type CleanControlResult = {
+	/** the trials, ascending and unique, in which some oracle of the probe resolved `false-positive`. */
+	readonly falsePositiveTrials: readonly number[]
+	readonly falsePositiveCount: number
+	/**
+	 * `validCount > 0`, every false-positive trial cast a voted state, and
+	 * `falsePositiveCount / validCount <= tolerance`.
+	 */
+	readonly withinTolerance: boolean
+}
+
+/**
+ * A clean control's counterpart of `reduceTrialSet`: whether its false
+ * positives stay within the scoring policy's `cleanControlTolerance`.
+ *
+ * The denominator is the reducer's own `validCount`, so the two folds read
+ * one set of valid trials. The numerator counts trials, not outcomes: two
+ * oracles firing in one trial are one wrong answer from the target. A false
+ * positive in a trial whose vote is unvoted or invalidating cannot be weighed
+ * against the valid trials, so it keeps the zero tolerance. The comparison is
+ * `<=` and divides, the mirror of `reduceTrialSet`'s strict `>`, and for the
+ * same IEEE-754 reason. The tolerance is checked against
+ * `ScoringPolicy.cleanControlTolerance`'s declared domain, `0 <= t < 1`, on
+ * the same bypass-proof terms `reduceTrialSet` checks `catchThreshold`.
+ */
+export function reduceCleanControl(
+	votes: readonly TrialVote[],
+	falsePositiveTrialIndices: readonly number[],
+	tolerance: number,
+): CleanControlResult {
+	if (typeof tolerance !== 'number' || !Number.isFinite(tolerance)) {
+		throw new TypeError(
+			`reduceCleanControl: cleanControlTolerance ${String(tolerance)} is not a finite number`,
+		)
+	}
+	if (!(tolerance >= 0 && tolerance < 1)) {
+		throw new TypeError(
+			`reduceCleanControl: cleanControlTolerance ${tolerance} is outside ScoringPolicy's declared 0 <= t < 1 domain`,
+		)
+	}
+	const { validCount } = reduceTrialSet(votes, 0)
+	const voted: ReadonlySet<string> = new Set(TRIAL_VOTE_STATES.voted)
+	const validTrials = new Set(
+		votes
+			.filter((vote) => voted.has(vote.state))
+			.map((vote) => vote.trialIndex),
+	)
+	const falsePositiveTrials = [...new Set(falsePositiveTrialIndices)].sort(
+		(left, right) => left - right,
+	)
+	const falsePositiveCount = falsePositiveTrials.length
+	const withinTolerance =
+		validCount > 0 &&
+		falsePositiveTrials.every((trialIndex) => validTrials.has(trialIndex)) &&
+		falsePositiveCount / validCount <= tolerance
+	return { falsePositiveTrials, falsePositiveCount, withinTolerance }
+}

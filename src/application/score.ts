@@ -52,7 +52,13 @@ import {
 } from '../core/schemas/sealed-run-record.ts'
 import type { LadderResolution } from '../core/score/ladder.ts'
 import type { QualificationResult } from '../core/score/qualification.ts'
-import { checkDesignatedOracle, score } from '../core/score/score.ts'
+import {
+	checkDesignatedOracle,
+	checkOracleScope,
+	ORACLE_SCOPES,
+	type OracleScopeValue,
+	score,
+} from '../core/score/score.ts'
 import { type ClockPort, clockReadParsers } from '../ports/clock-port.ts'
 import { type CorpusPort, corpusResolveParsers } from '../ports/corpus-port.ts'
 import {
@@ -61,6 +67,7 @@ import {
 	SCORING_POLICY_CONSEQUENCE,
 } from './artifact-stamp.ts'
 import { checkContractVersion } from './contract-stamp.ts'
+import { displayToken } from './display-token.ts'
 import { invokePort } from './invoke-port.ts'
 
 export type RunScoreOptions = {
@@ -93,6 +100,17 @@ export type RunScoreOptions = {
 	 */
 	readonly designatedOracleId?: string
 	/**
+	 * Which oracles the probe answers to. Absent or `contract`, every oracle the
+	 * contract declares. `probe`, the oracles of the behaviours the probe
+	 * discharges (its own and each seeded defect's), for a caller that
+	 * deliberately ran only the steps those oracles read: every other oracle is
+	 * recorded in the artifact's `oracleScope` as out of scope and resolves no
+	 * state, so it moves neither the verdict nor `strength.comparable`. A scope
+	 * that selects no declared oracle throws `OracleScopeRefusal` before any
+	 * score work.
+	 */
+	readonly oracleScope?: OracleScopeValue
+	/**
 	 * Absent when neither `privateManifest` nor a private-storage
 	 * `record.isolationManifestArtifact` needs resolving: `score` then
 	 * resolves no private reference.
@@ -117,6 +135,19 @@ export class DesignatedOracleRefusal extends Error {
 	constructor(message: string) {
 		super(message)
 		this.name = 'DesignatedOracleRefusal'
+	}
+}
+
+/**
+ * An `oracleScope` that is not one of `ORACLE_SCOPES`, or a `probe` scope
+ * whose behaviours list no oracle the contract declares. A caller-input
+ * refusal, like `DesignatedOracleRefusal`: the CLI maps it to its usage exit,
+ * and no score work or artifact follows it.
+ */
+export class OracleScopeRefusal extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = 'OracleScopeRefusal'
 	}
 }
 
@@ -393,11 +424,23 @@ export async function runScore(
 	const policy = parsePolicy(options.policy)
 	const privateManifest = parsePrivateManifest(options.privateManifest)
 	const corpusDigest = parseCorpusDigest(options.corpusDigest)
-	const { designatedOracleId, port, clock, signal } = options
+	const { designatedOracleId, oracleScope, port, clock, signal } = options
 
 	if (designatedOracleId !== undefined) {
 		const refusal = checkDesignatedOracle(contract, probe, designatedOracleId)
 		if (refusal !== null) throw new DesignatedOracleRefusal(refusal)
+	}
+	if (
+		oracleScope !== undefined &&
+		!(ORACLE_SCOPES as readonly string[]).includes(oracleScope)
+	) {
+		throw new OracleScopeRefusal(
+			`--oracle-scope "${displayToken(String(oracleScope))}" is not one of ${ORACLE_SCOPES.join(', ')}`,
+		)
+	}
+	if (oracleScope === 'probe') {
+		const refusal = checkOracleScope(contract, probe)
+		if (refusal !== null) throw new OracleScopeRefusal(refusal)
 	}
 
 	if (privateManifest !== null) {
@@ -441,6 +484,7 @@ export async function runScore(
 		false,
 		scoredAt,
 		designatedOracleId,
+		oracleScope,
 	)
 
 	if (scored.ladder.verdict === null) {

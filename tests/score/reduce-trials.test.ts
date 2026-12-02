@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest'
 import { OUTCOME_STATES } from '../../src/core/schemas/evidence-artifact.ts'
 import {
+	falsePositivesOf,
+	reduceCleanControl,
 	reduceTrialSet,
 	TRIAL_VOTE_STATES,
 	type TrialVote,
@@ -334,5 +336,103 @@ describe('the three vote groups do not interact', () => {
 		expect(result.exercised).toBe(true)
 		expect(result.caught).toBe(true)
 		expect(result.invalidatedAttempts).toHaveLength(1)
+	})
+})
+
+describe("reduceCleanControl: a clean control's false positives against the declared tolerance", () => {
+	const votes = (states: readonly TrialVote['state'][]): TrialVote[] =>
+		states.map((state, index) => ({ trialIndex: index + 1, state }))
+	const fivePassOneFalse = votes([
+		'passed-clean-control',
+		'passed-clean-control',
+		'passed-clean-control',
+		'passed-clean-control',
+		'false-positive',
+	])
+
+	it('one false-positive trial in five is within 0.2, at or below rather than strictly below', () => {
+		expect(reduceCleanControl(fivePassOneFalse, [5], 0.2)).toEqual({
+			falsePositiveTrials: [5],
+			falsePositiveCount: 1,
+			withinTolerance: true,
+		})
+	})
+
+	it('one in five exceeds 0.19', () => {
+		expect(
+			reduceCleanControl(fivePassOneFalse, [5], 0.19).withinTolerance,
+		).toBe(false)
+	})
+
+	it('divides, so an exact tie at a non-power-of-two tolerance stays within it', () => {
+		const hundred = votes(
+			Array.from({ length: 100 }, (_, index) =>
+				index < 29 ? 'false-positive' : 'passed-clean-control',
+			),
+		)
+		const trials = Array.from({ length: 29 }, (_, index) => index + 1)
+		expect(reduceCleanControl(hundred, trials, 0.29).withinTolerance).toBe(true)
+	})
+
+	it('counts trials, not oracles: two oracles firing in one trial are one false-positive trial', () => {
+		expect(reduceCleanControl(fivePassOneFalse, [5, 5, 5], 0.2)).toEqual({
+			falsePositiveTrials: [5],
+			falsePositiveCount: 1,
+			withinTolerance: true,
+		})
+	})
+
+	it('a false positive in a trial whose vote is not valid keeps the zero tolerance', () => {
+		const unreachedVote = votes([
+			'passed-clean-control',
+			'passed-clean-control',
+			'passed-clean-control',
+			'passed-clean-control',
+			'unreached',
+		])
+		expect(reduceCleanControl(unreachedVote, [5], 0.5).withinTolerance).toBe(
+			false,
+		)
+	})
+
+	it('no valid trial is never within tolerance', () => {
+		expect(
+			reduceCleanControl(votes(['unreached']), [], 0.5).withinTolerance,
+		).toBe(false)
+	})
+
+	it('no false positive is within any tolerance, zero included', () => {
+		expect(
+			reduceCleanControl(votes(['passed-clean-control']), [], 0)
+				.withinTolerance,
+		).toBe(true)
+	})
+
+	it.each([
+		[1],
+		[-0.01],
+		[Number.NaN],
+		[Number.POSITIVE_INFINITY],
+		['0.2' as unknown as number],
+	])(
+		'refuses a tolerance %s outside the declared 0 <= t < 1 domain',
+		(tolerance) => {
+			expect(() =>
+				reduceCleanControl(fivePassOneFalse, [5], tolerance),
+			).toThrow(/cleanControlTolerance/)
+		},
+	)
+
+	it('falsePositivesOf selects every false-positive outcome with its oracle and trial', () => {
+		expect(
+			falsePositivesOf([
+				{ oracleId: 'O-001', trialIndex: 1, state: 'passed-clean-control' },
+				{ oracleId: 'O-002', trialIndex: 1, state: 'false-positive' },
+				{ oracleId: 'O-001', trialIndex: 2, state: 'false-positive' },
+			]),
+		).toEqual([
+			{ oracleId: 'O-002', trialIndex: 1 },
+			{ oracleId: 'O-001', trialIndex: 2 },
+		])
 	})
 })

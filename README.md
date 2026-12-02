@@ -163,6 +163,8 @@ Every command is non-interactive. Without `--out` the artifact goes to stdout, s
 
 `score` tests a contract waiver's `expiresAt` against the system clock. `--scored-at <timestamp>` pins that instant to an RFC 3339 UTC timestamp, so replaying an accepted baseline at the instant it was scored keeps its verdict and its bytes after a waiver expires. The instant is not recorded in the artifact.
 
+`score --oracle-scope probe` scores a probe only against the oracles of its own behavior and its defects' behaviors, for a harness that ran only their steps; every other oracle is recorded as out of scope and never reads `unreached`. For a nondeterministic target, the scoring policy's optional `cleanControlTolerance` lets a clean control pass while its false-positive trials stay at or below that fraction of its valid trials, with each one still listed in the verdict basis.
+
 **Exit codes.**
 
 | Exit Code | Meaning                                                                          |

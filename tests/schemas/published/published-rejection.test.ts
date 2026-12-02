@@ -16,6 +16,7 @@ import {
 } from '../../../src/core/schemas/artifact.ts'
 import {
 	ARTIFACT_ACCEPT_FIXTURES,
+	OPTIONAL_KEY_FIXTURES,
 	PROBE_CLASS_FIXTURES,
 	QUALIFICATION_ROUTE_FIXTURES,
 	UNION_BRANCH_FIXTURES,
@@ -204,6 +205,11 @@ const PUBLISHED_ACCEPT_FIXTURES: readonly {
 		artifact: fixture.artifact as InterchangeArtifactKey,
 		value: fixture.value,
 	})),
+	...OPTIONAL_KEY_FIXTURES.map((fixture) => ({
+		id: fixture.id,
+		artifact: fixture.artifact as InterchangeArtifactKey,
+		value: fixture.value,
+	})),
 	...RELEVANCE_CONTRACTS.map((fixture) => ({
 		id: `relevance/${fixture.name}`,
 		artifact: 'eval-contract' as const,
@@ -212,9 +218,9 @@ const PUBLISHED_ACCEPT_FIXTURES: readonly {
 ]
 
 describe('every accept fixture validates clean against its own published document', () => {
-	// twelve accepts, four probe classes, five qualification routes, eleven union
-	// branches, three relevance contracts: the enumeration itself is asserted so
-	// none can go silently dead.
+	// The accepts, probe classes, qualification routes, union branches,
+	// optional-key fixtures, and relevance contracts `ACCEPT_FIXTURE_COUNTS`
+	// pins: the enumeration itself is asserted so none can go silently dead.
 	it('enumerates every positive', () => {
 		expect(PUBLISHED_ACCEPT_FIXTURES).toHaveLength(ACCEPT_FIXTURE_TOTAL)
 	})
@@ -228,7 +234,8 @@ describe('every accept fixture validates clean against its own published documen
 	// reappear under their own route; and `accept/artifact-reference`,
 	// `accept/evidence-artifact`, and `accept/eval-contract` each appear once
 	// more under a branch or relevance id). The one instance the routes add is
-	// the historical probe, which no other list carries. `seedsOf` in corpus.ts
+	// the historical probe, which no other list carries, and the three
+	// optional-key fixtures are each an instance of their own. `seedsOf` in corpus.ts
 	// dedupes by identity; this list deliberately doesn't, so every declared id
 	// is exercised under its own name. The distinct count is pinned so a fixture
 	// quietly collapsing into an alias of another shows up here.

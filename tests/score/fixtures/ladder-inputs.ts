@@ -19,6 +19,7 @@ import type {
 import type { EvidenceDisclosure } from '../../../src/core/schemas/sealed-run-record.ts'
 import type { EvaluatorRecommendation } from '../../../src/core/schemas/verdict.ts'
 import type {
+	CleanControlAssessment,
 	ContractAssessment,
 	EvidenceIntegrityInputs,
 	FindingConfidence,
@@ -41,6 +42,7 @@ export type AssessmentBody = {
 	readonly remediationState: LineageChain
 	readonly preflightPassed: boolean
 	readonly severityFloor: Severity
+	readonly cleanControl: CleanControlAssessment | null
 }
 
 export const neutralResolution = (): OutcomeResolution => ({
@@ -111,6 +113,7 @@ export const baseline = (): AssessmentBody => ({
 	remediationState: neutralChain(),
 	preflightPassed: true,
 	severityFloor: 'material',
+	cleanControl: null,
 })
 
 export const productionOf = (body: AssessmentBody): ProductionAssessment => ({
@@ -573,6 +576,34 @@ const SHARED_OVERRIDES: readonly SharedOverride[] = [
 						},
 					},
 				],
+			},
+		}),
+	},
+	{
+		// A clean control whose one false positive in three valid trials sits
+		// within a tolerance of 0.34: PASS, with the false positive recorded.
+		id: 'clean-control-false-positive-within-tolerance',
+		body: () => ({
+			...baseline(),
+			outcomeState: {
+				...baseline().outcomeState,
+				outcomes: [
+					{
+						...neutralOutcome(),
+						resolution: {
+							...neutralResolution(),
+							rule: 'clean-control-false-positive',
+							state: 'false-positive',
+						},
+					},
+				],
+			},
+			cleanControl: {
+				tolerance: 0.34,
+				validCount: 3,
+				falsePositives: [{ oracleId: 'oracle-1', trialIndex: 2 }],
+				falsePositiveCount: 1,
+				withinTolerance: true,
 			},
 		}),
 	},

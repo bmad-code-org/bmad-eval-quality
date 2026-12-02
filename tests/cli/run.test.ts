@@ -61,6 +61,9 @@ import {
 	scoreProbeFixture,
 	scoringPolicyFixtureForScore,
 	sealedRunRecordFixtureForScore,
+	twoBehaviorIsolationManifestFixtureForScore,
+	twoBehaviorScoreContractFixture,
+	twoBehaviorSealedRunRecordFixtureForScore,
 	twoOracleIsolationManifestFixtureForScore,
 	twoOracleScoreContractFixture,
 	twoOracleSealedRunRecordFixtureForScore,
@@ -1808,6 +1811,110 @@ describe('run: score --designated-oracle', () => {
 		expect(exit).toBe(EXIT_USAGE)
 		expect(environment.diagnostics[0]).toContain('declares no oracle O-002')
 		expect(environment.writes).toEqual([])
+	})
+})
+
+describe('run: score --oracle-scope', () => {
+	/** B-001's probe on a contract whose B-002 step the record never observed. */
+	const twoBehaviorFiles = (): Record<string, string> =>
+		scoreFiles({
+			'record.json': JSON.stringify(twoBehaviorSealedRunRecordFixtureForScore),
+			'contract.json': JSON.stringify(twoBehaviorScoreContractFixture),
+			'isolation-manifest.json': JSON.stringify(
+				twoBehaviorIsolationManifestFixtureForScore,
+			),
+		})
+	const scoreWith = async (
+		extra: readonly string[],
+		files: Record<string, string> = twoBehaviorFiles(),
+	) => {
+		const environment = environmentOf(files, '', [], SCORE_CORPUS_FILES)
+		const facade = facadeOf()
+		const result = await invoke(
+			[...SCORE_ARGV, '--out', 'run-42', ...extra],
+			environment,
+			facade,
+		)
+		return { ...result, environment, facade }
+	}
+	const artifactOf = (environment: TestEnvironment) => {
+		const body = environment.writes[0]?.body
+		return body === undefined
+			? undefined
+			: (JSON.parse(body) as {
+					productionVerdict: string
+					oracleScope?: unknown
+					strength: { comparable: boolean }
+				})
+	}
+
+	it('without the flag the unobserved oracle resolves unreached: CONCERNS, non-comparable, no scope recorded', async () => {
+		const { environment, exit, facade } = await scoreWith([])
+		expect(exit).toBe(EXIT_OK)
+		expect(artifactOf(environment)?.productionVerdict).toBe('CONCERNS')
+		expect(artifactOf(environment)?.strength.comparable).toBe(false)
+		expect(artifactOf(environment)).not.toHaveProperty('oracleScope')
+		expect(facade.runScore.mock.calls[0]?.[0]).not.toHaveProperty('oracleScope')
+	})
+
+	it('--oracle-scope probe records the unobserved oracle out of scope and scores PASS, comparable', async () => {
+		const { environment, exit, facade } = await scoreWith([
+			'--oracle-scope',
+			'probe',
+		])
+		expect(exit).toBe(EXIT_OK)
+		expect(facade.runScore.mock.calls[0]?.[0]).toMatchObject({
+			oracleScope: 'probe',
+		})
+		expect(artifactOf(environment)).toMatchObject({
+			productionVerdict: 'PASS',
+			strength: { comparable: true },
+			oracleScope: {
+				behaviorIds: ['B-001'],
+				scoredOracleIds: ['O-001'],
+				outOfScopeOracleIds: ['O-002'],
+			},
+		})
+	})
+
+	it('a probe scope that selects no declared oracle is a usage error, writing no artifact', async () => {
+		const orphaned = {
+			...scoreContractFixture,
+			behaviors: scoreContractFixture.behaviors.map((behavior) => ({
+				...behavior,
+				oracles: ['O-009'],
+			})),
+		}
+		const { environment, exit } = await scoreWith(['--oracle-scope=probe'], {
+			...scoreFiles(),
+			'contract.json': JSON.stringify(orphaned),
+		})
+		expect(exit).toBe(EXIT_USAGE)
+		expect(environment.diagnostics).toEqual([
+			"eval-quality: usage: --oracle-scope probe selects no oracle: the probe's behaviors B-001 list no oracle the contract declares",
+		])
+		expect(environment.writes).toEqual([])
+	})
+
+	it('an unknown scope is a usage error before any input is read', async () => {
+		const { environment, exit, facade } = await scoreWith([
+			'--oracle-scope',
+			'everything',
+		])
+		expect(exit).toBe(EXIT_USAGE)
+		expect(environment.diagnostics).toEqual([
+			'eval-quality: usage: --oracle-scope "everything" is not one of contract, probe',
+		])
+		expect(facade.runScore).not.toHaveBeenCalled()
+	})
+
+	it('help score lists the flag and its description', async () => {
+		const scoped = environmentOf()
+		await invoke(['help', 'score'], scoped)
+		expect(scoped.out[0]).toContain('[--oracle-scope <contract|probe>]')
+		expect(scoped.out[0]).toContain(
+			'--oracle-scope <contract|probe>   the oracles the probe answers to: contract (default) scores every',
+		)
 	})
 })
 

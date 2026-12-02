@@ -86,7 +86,9 @@ export type IngestStage<Product> = (
  * `waiver` mirrors `outcome.ts:58-61`'s AD-5 expiry citation, and
  * `evaluationFault` has no citation anywhere and is recorded as a genuine
  * gap this parameter closes), plus the optional `designatedOracleId`, the
- * caller's own pairing of the probe with one of its behavior's oracles.
+ * caller's own pairing of the probe with one of its behavior's oracles, and
+ * the optional `oracleScope`, the caller's declaration that it ran only the
+ * probe's own behaviours.
  *
  * Generic over both the trial set's element type and the owned product, for
  * the same reason `IngestStage` is generic over its product: a concrete
@@ -106,6 +108,8 @@ export type ScoreStage<Trials, Product> = (
 	scoredAt: string,
 	/** Present, it replaces the pairing derived from the probe's behavior; absent, a behavior listing exactly one oracle designates it and any other count designates none. */
 	designatedOracleId?: string,
+	/** `probe` scores the probe against the oracles of the behaviours it discharges and records every other oracle as out of scope; absent or `contract`, every declared oracle. */
+	oracleScope?: 'contract' | 'probe',
 ) => Product
 
 /**

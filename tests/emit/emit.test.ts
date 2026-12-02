@@ -229,6 +229,7 @@ const productionAssessment = (
 	},
 	preflightPassed: true,
 	severityFloor: 'material',
+	cleanControl: null,
 	...overrides,
 })
 
@@ -250,6 +251,7 @@ const contractAssessment = (
 	},
 	preflightPassed: true,
 	severityFloor: 'material',
+	cleanControl: null,
 	systemRecommendationRecorded: 'PASS',
 	systemRecommendationNote: null,
 	...overrides,
@@ -295,6 +297,7 @@ const scoredOf = (
 			},
 		],
 		uncitedFindings: [],
+		oracleScope: null,
 		...overrides,
 	}
 }

@@ -145,6 +145,30 @@ The resulting `EvidenceArtifact` retains both levels of detail:
 * Detailed per-trial oracle outcomes are stored in `outcomes` with their respective `trialIndex`.
 * Reduced per-probe outcomes are stored in `reducedProbeOutcomes`, recording `validCount`, `caughtCount`, `catchThreshold`, `trialVotes`, and `invalidatedAttempts`.
 
+### Clean-control tolerance
+
+A clean control has no catch to reduce. Each of its trials either passes or resolves `false-positive`, and by default one `false-positive` trial is a behavioral failure: FAIL at or above the severity floor, CONCERNS below it. A deterministic target can meet that bar. A model target that answers a clean case wrongly one time in twenty cannot meet it on every trial of every run.
+
+`ScoringPolicy.cleanControlTolerance` is the clean-control counterpart of `catchThreshold`. When the policy declares it, a clean control's false positives stop moving the verdict while the trials carrying one are at most that fraction of its valid trials:
+
+```text
+withinTolerance = (validCount > 0)
+                  && every false-positive trial cast a valid vote
+                  && (falsePositiveCount / validCount <= cleanControlTolerance)
+```
+
+The comparison is at or below, where `catchThreshold`'s is strictly above, and the numerator counts trials: two oracles firing in one trial are one wrong answer. The domain is `0 <= t < 1`. Absent, the tolerance is zero, which is how every policy scored before the field existed, and the artifact carries no trace of it.
+
+Nothing is hidden. Every `false-positive` outcome keeps its state in `outcomes`, and the verdict basis lists each tolerated one after the reasons of the rung that decided, PASS included: `oracle O-001 resolved false-positive in trial 5, within the clean-control tolerance: 1 of 5 valid trials carried a false positive, at or below 0.2`. The reduction records `cleanControl` with `tolerance`, `falsePositiveTrials`, `falsePositiveCount`, and `withinTolerance`, and the strength block records `cleanControl` with the tolerance, the counts, and the decision. Beyond the tolerance the verdict moves exactly as it would with none. The tolerance applies to clean controls alone; a false positive on a seeded probe still moves the verdict.
+
+Declare it for a nondeterministic target, such as a language model, where you measured the clean false-positive rate and accept it. Keep it absent for a deterministic one, where any false positive is a defect in the contract.
+
+### Oracle scope
+
+`score` scores a probe against every oracle the contract declares. An oracle whose interaction steps the trials never observed resolves `unreached`, an evidence condition: the verdict holds at CONCERNS and the strength vector is non-comparable.
+
+A harness that runs a seeded probe through only the steps its own oracles read, to save calls, leaves every other oracle unreached by design. `score --oracle-scope probe` declares that. The probe is scored against the oracles of the behaviors it discharges, its own and each seeded defect's, and every other oracle is recorded in `oracleScope.outOfScopeOracleIds` without a state. An out-of-scope oracle is not `unreached`, so it moves neither the verdict nor `comparable`. The scope is derived from the probe; a caller cannot list oracles of its choosing.
+
 ## Comparing two contracts
 
 `compareDominance` is AD-7's four-valued relation for comparing two scored evaluation results:
@@ -161,7 +185,7 @@ Before any rates are compared, `compareDominance` evaluates three strict gates:
 1. **`comparabilityKey` match:** Both artifacts must share the exact same `comparabilityKey`. The key is a SHA-256 digest of the scoring policy digest and the sorted list of admitted probe identifiers. In a single-probe evaluation, this key binds the scoring policy to that specific admitted probe ID. If the policies differ or the probe sets do not match, the results cannot be compared and the function returns `incomparable`.
 2. **`comparable: true` on both sides:** A strength vector is marked `comparable: true` if and only if:
    * The completed trials met or exceeded the policy's declared minimum (`trials.completed >= trials.declaredMinimum`).
-   * No oracle resolved `unreached` (`unreachedOracles.length === 0`).
+   * No oracle resolved `unreached` (`unreachedOracles.length === 0`). An oracle outside a declared probe scope has no outcome, so it never counts here.
    If either side fell short of the minimum trial count or left an oracle unreached, its vector carries `comparable: false` and the comparison returns `incomparable`.
 3. **Reduction consistency:** The reduced probe outcomes must agree with the detailed trial evidence and trial metadata stored in each artifact (`reductionDetailsAgree`).
 

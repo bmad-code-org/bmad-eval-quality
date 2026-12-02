@@ -48,6 +48,7 @@ import {
 	FINDING_BRANCH_FIXTURES,
 	failingPreflightVerdict,
 	isolationManifestFixture,
+	OPTIONAL_KEY_FIXTURES,
 	PROBE_CLASS_FIXTURES,
 	preflightVerdictFixture,
 	productionEvidenceArtifact,
@@ -85,6 +86,16 @@ describe('the accept corpus', () => {
 			expect(result.success, key).toBe(true)
 		},
 	)
+})
+
+describe('one positive fixture per optional key', () => {
+	it.each(OPTIONAL_KEY_FIXTURES)('$id parses', ({ artifact, value }) => {
+		const result =
+			INTERCHANGE_ARTIFACTS[
+				artifact as keyof typeof INTERCHANGE_ARTIFACTS
+			].schema.safeParse(value)
+		expect(result.error?.issues ?? []).toEqual([])
+	})
 })
 
 describe('one positive fixture per union branch', () => {

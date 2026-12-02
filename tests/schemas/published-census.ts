@@ -21,13 +21,13 @@ export const CENSUS_BY_DOCUMENT: Readonly<Record<string, number>> = {
 	'artifact-reference': 21,
 	'eval-contract': 1342,
 	'evaluator-configuration': 69,
-	'evidence-artifact': 556,
+	'evidence-artifact': 646,
 	'isolation-manifest': 141,
 	'preflight-verdict': 38,
 	'private-artifact-manifest': 31,
 	probe: 671,
 	rubric: 51,
-	'scoring-policy': 35,
+	'scoring-policy': 38,
 	'sealed-evaluator-brief': 102,
 	'sealed-run-record': 390,
 	'strength-aggregate': 147,
@@ -35,25 +35,26 @@ export const CENSUS_BY_DOCUMENT: Readonly<Record<string, number>> = {
 
 /** The same occurrences counted by keyword instead of by document. */
 export const CENSUS_BY_KEYWORD: Readonly<Record<string, number>> = {
-	additionalProperties: 362,
+	additionalProperties: 368,
 	anyOf: 177,
 	const: 122,
 	enum: 87,
+	exclusiveMaximum: 5,
 	exclusiveMinimum: 2,
 	format: 1,
-	items: 173,
+	items: 181,
 	maxItems: 4,
-	maximum: 139,
-	minItems: 44,
+	maximum: 147,
+	minItems: 48,
 	minLength: 143,
 	minProperties: 2,
-	minimum: 140,
+	minimum: 153,
 	oneOf: 28,
-	pattern: 225,
+	pattern: 231,
 	prefixItems: 24,
 	propertyNames: 69,
-	required: 293,
-	type: 1559,
+	required: 299,
+	type: 1596,
 }
 
 /**
@@ -62,7 +63,7 @@ export const CENSUS_BY_KEYWORD: Readonly<Record<string, number>> = {
  * keyword's descent being removed, and the total catches an arithmetic slip in
  * either.
  */
-export const CENSUS_TOTAL = 3594
+export const CENSUS_TOTAL = 3687
 
 /** Named `$defs` keys per published document. */
 export const DEFS_BY_DOCUMENT: Readonly<Record<string, number>> = {
@@ -104,8 +105,9 @@ export const ACCEPT_FIXTURE_COUNTS = {
 	probeClasses: 4,
 	qualificationRoutes: 5,
 	unionBranches: 17,
+	optionalKeys: 3,
 	relevanceContracts: 3,
-	distinctInstances: 32,
+	distinctInstances: 35,
 } as const
 
 export const ACCEPT_FIXTURE_TOTAL =
@@ -113,6 +115,7 @@ export const ACCEPT_FIXTURE_TOTAL =
 	ACCEPT_FIXTURE_COUNTS.probeClasses +
 	ACCEPT_FIXTURE_COUNTS.qualificationRoutes +
 	ACCEPT_FIXTURE_COUNTS.unionBranches +
+	ACCEPT_FIXTURE_COUNTS.optionalKeys +
 	ACCEPT_FIXTURE_COUNTS.relevanceContracts
 
 /** The constraint ledger's two dispositions, and the lineage carriers it derives from. */
