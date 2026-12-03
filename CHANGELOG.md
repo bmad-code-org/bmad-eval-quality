@@ -10,6 +10,8 @@ body.
 
 ## [Unreleased]
 
+## [10.3.0] - 2026-12-03
+
 ### Added
 
 - `regexRejectionsOf(expression)` on the package root: every regex operand under an expression that compile refuses, each with its path, pattern and reason. It answers before any call for an expression compile never sees, such as a probe's defect signature or a held-out plan's oracle.
