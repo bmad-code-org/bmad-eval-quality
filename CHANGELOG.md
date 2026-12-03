@@ -10,6 +10,14 @@ body.
 
 ## [Unreleased]
 
+### Added
+
+- `regexRejectionsOf(expression)` on the package root: every regex operand under an expression that compile refuses, each with its path, pattern and reason. It answers before any call for an expression compile never sees, such as a probe's defect signature or a held-out plan's oracle.
+
+### Fixed
+
+- `compile` refuses a regex with a nested-quantifier shape (a quantified group whose contents are themselves quantified, such as `^(a+)+$` or `^(?:x\n+)?$`) as `malformed-operator-expression`, exit 4, naming the pattern and the oracle. It used to pass compile and seal, and the evaluator refused it with `budget-exhausted` only once the target had answered, so an evaluation failed after its paid calls. Compile now asks the functions `regexMatch` refuses a pattern with (source limit, ECMA-262 validity, nested quantifier, bounded subset), so a pattern compile admits is one the evaluator runs. Preflight planning applies the same refusal to each manifestation witness relation.
+
 ## [10.2.0] - 2026-12-02
 
 ### Added

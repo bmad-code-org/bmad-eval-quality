@@ -49,6 +49,123 @@ function captureCounts(source: string): { total: number; named: number } {
 	return { total, named }
 }
 
+// ---------------------------------------------------------------------------
+// Operand refusal
+//
+// Every refusal the evaluator makes of a regex operand before it reads any
+// input, kept here so `regexMatch` and compile's expression legality call the
+// same functions and cannot drift: a pattern compile admits is one the
+// evaluator runs.
+// ---------------------------------------------------------------------------
+
+// A backslash-escaped character pair (`\+`, `\d`, `\[`, `\]`, ...), neutralized
+// to a single inert placeholder before `CHARACTER_CLASS_CONTENTS` runs. See
+// the ordering note on `regexShape` below.
+const ESCAPED_CHARACTER_PAIR = /\\./g
+
+// Character-class contents, stripped after escape-neutralization so a
+// literal `+`/`*`/`?`/`[`/`]` inside `[...]` is never read as a quantifier.
+const CHARACTER_CLASS_CONTENTS = /\[[^\]]*\]/g
+
+// Strips a group's own `?:`/`?=`/`?!`/`?<name>` marker first, or the bare `?`
+// would misread as a quantifier and false-flag `(?:GET|POST)+` as nested.
+const GROUP_MARKER_PREFIX =
+	/^\?(?:[:=!]|<[=!]?[^>]*>|[ims]+(?:-[ims]+)?:|-[ims]+:)/
+
+const CONTENT_QUANTIFIER_CHARACTER = /[*+?{]/
+const TRAILING_QUANTIFIER = /^(?:[*+?]|\{\d+(?:,\d*)?\})/
+
+/**
+ * The pattern with every escaped pair neutralized and every character class
+ * emptied, the form the structural checks and the step estimate read.
+ * Escape-neutralizing first keeps an escaped bracket from hiding a real
+ * nested-quantifier group from both and letting the regex hang.
+ */
+export function regexShape(source: string): string {
+	return source
+		.replace(ESCAPED_CHARACTER_PAIR, '_')
+		.replace(CHARACTER_CLASS_CONTENTS, '[]')
+}
+
+/**
+ * Cheap structural paren-matching pass over `regexShape`'s output. True iff a
+ * `(...)`/`(?:...)` group's contents hold a quantifier character and the group
+ * itself is immediately followed by one: `(a+)+`, `(a*)*`, `(?:x\n+)?` and
+ * similar catastrophic-backtracking shapes.
+ */
+function shapeHasNestedQuantifier(shape: string): boolean {
+	const groupStarts: number[] = []
+	for (let index = 0; index < shape.length; index++) {
+		const character = shape[index]
+		if (character === '(') {
+			groupStarts.push(index)
+			continue
+		}
+		if (character === ')') {
+			const start = groupStarts.pop()
+			if (start === undefined) continue
+			const contents = shape
+				.slice(start + 1, index)
+				.replace(GROUP_MARKER_PREFIX, '')
+			const following = shape.slice(index + 1)
+			if (
+				CONTENT_QUANTIFIER_CHARACTER.test(contents) &&
+				TRAILING_QUANTIFIER.test(following)
+			) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+/** Whether the evaluator refuses `source` outright for a nested-quantifier shape. */
+export function hasNestedQuantifierShape(source: string): boolean {
+	return shapeHasNestedQuantifier(regexShape(source))
+}
+
+/**
+ * Why the evaluator cannot read `source` as a pattern at all: over
+ * `REGEX_SOURCE_LIMIT`, or not a syntactically valid ECMA-262 source. `null`
+ * when it can.
+ */
+export function regexSourceRefusal(source: string): string | null {
+	if (source.length > REGEX_SOURCE_LIMIT)
+		return `exceeds the regex source limit of ${REGEX_SOURCE_LIMIT} code units`
+	try {
+		new RegExp(source)
+	} catch {
+		return 'is not a syntactically valid ECMA-262 pattern'
+	}
+	return null
+}
+
+/**
+ * Why the evaluator refuses a readable `source` before matching: a
+ * nested-quantifier shape, or a construct outside the bounded subset
+ * `parseBoundedRegex` accepts. `null` when it runs the pattern.
+ */
+export function regexShapeRefusal(source: string): string | null {
+	if (hasNestedQuantifierShape(source))
+		return 'has a nested-quantifier shape (a quantified group whose contents are themselves quantified) that risks catastrophic backtracking, which the evaluator refuses outright'
+	try {
+		parseBoundedRegex(source)
+	} catch (cause) {
+		return `is outside the bounded regex subset: ${cause instanceof Error ? cause.message : String(cause)}`
+	}
+	return null
+}
+
+/**
+ * Every refusal the evaluator makes of a regex operand whatever the input:
+ * `regexSourceRefusal`, then `regexShapeRefusal`. `null` exactly when
+ * `regexMatch` would run the pattern against a string, so a budget is the
+ * only thing left that can stop it.
+ */
+export function regexOperandRefusal(source: string): string | null {
+	return regexSourceRefusal(source) ?? regexShapeRefusal(source)
+}
+
 /** Public safe subset: character atoms, anchors, groups, alternation and repetition. */
 export function parseBoundedRegex(source: string): Node {
 	if (source.length > REGEX_SOURCE_LIMIT)

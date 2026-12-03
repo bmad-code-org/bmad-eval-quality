@@ -206,6 +206,28 @@ describe('the seeded-fault legs', () => {
 	})
 })
 
+describe('a manifestation witness relation', () => {
+	// The evaluator resolves the relation after the fault leg runs, so a regex
+	// operand it would refuse is refused while planning, before any call.
+	it('throws malformed-operator-expression for a regex operand the evaluator would refuse', () => {
+		const draft = probeDraft()
+		const pattern = String.raw`^[\s\S]*(?:[iI][fF] ([iI][tT]'?[sS] )?[uU][sS][eE][fF][uU][lL])[\s\S]*$`
+		draft.defects[0].manifestationWitness.relation = {
+			op: 'regex',
+			operands: [{ pointer: '/interactions/fault-leg/response-body/note' }],
+			pattern,
+		}
+		const failure = failureOf(() =>
+			planOf(preflightContract, [ProbeSchema.parse(draft)]),
+		)
+		expect(failure.code).toBe('malformed-operator-expression')
+		expect(failure.artifactPath).toBe(
+			'Probe[probeId=P-001].defects[defectId=D-001].manifestationWitness.relation.pattern',
+		)
+		expect(failure.message).toContain('nested-quantifier shape')
+	})
+})
+
 describe('the plan as a whole', () => {
 	it('103. throws unsupported-interface-kind for a web interface', () => {
 		const draft = contractDraft()

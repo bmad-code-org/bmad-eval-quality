@@ -8,6 +8,8 @@
  * the operation and the witness themselves: there is nothing to look an
  * identifier up in at reduce time.
  */
+
+import { checkExpressionRegexConstructs } from '../compile/expression-legality.ts'
 import {
 	checkDuplicateInterfaceIdentifier,
 	isSupportedInterfaceKind,
@@ -533,6 +535,9 @@ export const planPreflight: PlanStage<PreflightPlanInput, PreflightPlan> = (
 					`the manifestation witness names operation "${witness.operationId}" on interface "${witness.interfaceId}", which the contract does not declare (AD-10)`,
 				)
 			}
+			// Nor its relation, which the evaluator resolves after the leg runs: a
+			// regex operand it would refuse is refused here, before any call.
+			checkExpressionRegexConstructs(witness.relation, `${path}.relation`)
 			// A manifestation witness lives on the probe, so the compiler never sees
 			// its inputs. They reach the port all the same, so they are checked here.
 			checkInputsAgainstShape(

@@ -13,6 +13,12 @@ export {
 // The lexical reader AD-36 puts in front of every hashed artifact: it refuses
 // what `JSON.parse` hides, a duplicate object key above all.
 export { scanJson } from '../core/canonical/scan-json.ts'
+// The regex operand refusals compile's expression legality makes, through the
+// functions the evaluator itself refuses a pattern with: a consumer that holds
+// an expression compile never sees (a probe's defect signature or
+// manifestation witness, a held-out plan's oracle) asks before any call what
+// `regexMatch` would otherwise refuse mid-run.
+export { regexRejectionsOf } from '../core/compile/expression-legality.ts'
 // The seven discipline-rule identifiers, the spellings a coverage gap and a
 // waiver carry in `rule`.
 export type { DisciplineRule } from '../core/coverage/rules.ts'
