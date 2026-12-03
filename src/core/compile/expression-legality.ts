@@ -6,8 +6,8 @@
 import { digestArtifact } from '../canonical/digest.ts'
 import { targetsDescribedChannel } from '../declared-inputs.ts'
 import {
-	parseBoundedRegex,
-	REGEX_SOURCE_LIMIT,
+	regexShapeRefusal,
+	regexSourceRefusal,
 } from '../evaluate/bounded-regex.ts'
 import { StructuralFailure } from '../failure-codes.ts'
 import type { EvalContract } from '../schemas/eval-contract.ts'
@@ -481,14 +481,16 @@ function hasTopLevelAlternation(pattern: string): boolean {
 	return false
 }
 
-function regexRejection(pattern: string): string | null {
-	if (pattern.length > REGEX_SOURCE_LIMIT)
-		return `exceeds the regex source limit of ${REGEX_SOURCE_LIMIT} code units`
-	try {
-		new RegExp(pattern)
-	} catch {
-		return 'is not a syntactically valid ECMA-262 pattern'
-	}
+/**
+ * Why a regex operand is a rejected construct, or `null`. The evaluator's own
+ * refusals (`regexSourceRefusal`, `regexShapeRefusal`: the source limit,
+ * ECMA-262 validity, a nested-quantifier shape, the bounded subset) are asked
+ * through the functions `regexMatch` calls, so a pattern compile admits is
+ * one the evaluator runs. Whole-expression anchoring is compile's own rule.
+ */
+export function regexRejection(pattern: string): string | null {
+	const sourceRefusal = regexSourceRefusal(pattern)
+	if (sourceRefusal !== null) return sourceRefusal
 	if (
 		pattern[0] !== '^' ||
 		pattern.at(-1) !== '$' ||
@@ -497,12 +499,26 @@ function regexRejection(pattern: string): string | null {
 	) {
 		return 'is not anchored over the whole expression'
 	}
-	try {
-		parseBoundedRegex(pattern)
-	} catch (cause) {
-		return `is outside the bounded regex subset: ${String(cause)}`
-	}
-	return null
+	return regexShapeRefusal(pattern)
+}
+
+/**
+ * Every regex operand under `expression` that `checkExpressionRegexConstructs`
+ * rejects, each with its path under the expression and the reason, in walk
+ * order. Empty when the expression holds none.
+ */
+export function regexRejectionsOf(
+	expression: Expression,
+): { path: string; pattern: string; reason: string }[] {
+	const found: { path: string; pattern: string; reason: string }[] = []
+	walkExpression(expression, 0, '', {
+		onRegex: (pattern, path) => {
+			const reason = regexRejection(pattern)
+			if (reason !== null)
+				found.push({ path: `${path}.pattern`, pattern, reason })
+		},
+	})
+	return found
 }
 
 /** Rejects invalid regexes, partial anchors, backreferences, and lookbehind. */

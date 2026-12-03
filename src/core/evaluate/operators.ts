@@ -14,7 +14,12 @@ import type {
 	JsonValue,
 	KeyedShapeDescriptor,
 } from '../schemas/primitives.ts'
-import { boundedRegexTest, REGEX_SOURCE_LIMIT } from './bounded-regex.ts'
+import {
+	boundedRegexTest,
+	hasNestedQuantifierShape,
+	regexShape,
+	regexSourceRefusal,
+} from './bounded-regex.ts'
 import { ABSENT, type ResolvedValue } from './resolved-value.ts'
 
 // Shared JSON-type vocabulary: `equality`'s type-mismatch check and `shape`'s
@@ -170,55 +175,6 @@ export function containment(
 // regexMatch
 // ---------------------------------------------------------------------------
 
-// A backslash-escaped character pair (`\+`, `\d`, `\[`, `\]`, …), neutralized
-// to a single inert placeholder before `CHARACTER_CLASS_CONTENTS` runs. See
-// the ordering note on `stripped` below.
-const ESCAPED_CHARACTER_PAIR = /\\./g
-
-// Character-class contents, stripped after escape-neutralization so a
-// literal `+`/`*`/`?`/`[`/`]` inside `[...]` is never read as a quantifier.
-const CHARACTER_CLASS_CONTENTS = /\[[^\]]*\]/g
-
-// Strips a group's own `?:`/`?=`/`?!`/`?<name>` marker first, or the bare `?`
-// would misread as a quantifier and false-flag `(?:GET|POST)+` as nested.
-const GROUP_MARKER_PREFIX =
-	/^\?(?:[:=!]|<[=!]?[^>]*>|[ims]+(?:-[ims]+)?:|-[ims]+:)/
-
-const CONTENT_QUANTIFIER_CHARACTER = /[*+?{]/
-const TRAILING_QUANTIFIER = /^(?:[*+?]|\{\d+(?:,\d*)?\})/
-
-/**
- * Cheap structural paren-matching pass, modeled on `ANCHORED_PATTERN_FORM`'s
- * precedent. True iff a `(...)`/`(?:...)` group's contents hold a quantifier
- * character and the group itself is immediately followed by one: `(a+)+`,
- * `(a*)*`, and similar catastrophic-backtracking shapes.
- */
-function hasNestedQuantifier(strippedPattern: string): boolean {
-	const groupStarts: number[] = []
-	for (let index = 0; index < strippedPattern.length; index++) {
-		const character = strippedPattern[index]
-		if (character === '(') {
-			groupStarts.push(index)
-			continue
-		}
-		if (character === ')') {
-			const start = groupStarts.pop()
-			if (start === undefined) continue
-			const contents = strippedPattern
-				.slice(start + 1, index)
-				.replace(GROUP_MARKER_PREFIX, '')
-			const following = strippedPattern.slice(index + 1)
-			if (
-				CONTENT_QUANTIFIER_CHARACTER.test(contents) &&
-				TRAILING_QUANTIFIER.test(following)
-			) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 const QUANTIFIER_MARKER = /[*+?]|\{\d+(?:,\d*)?\}/g
 
 /**
@@ -235,27 +191,19 @@ export function regexMatch(
 ): boolean {
 	if (value === ABSENT || typeof value !== 'string') return false
 
-	try {
-		if (pattern.length > REGEX_SOURCE_LIMIT)
-			throw new Error(`regex source exceeds ${REGEX_SOURCE_LIMIT} code units`)
-		new RegExp(pattern)
-	} catch (cause) {
+	// The refusals below are those compile's expression legality makes through
+	// the same functions (`bounded-regex.ts`), so a compiled contract reaches
+	// them only through an expression compile never saw.
+	const sourceRefusal = regexSourceRefusal(pattern)
+	if (sourceRefusal !== null) {
 		throw new RuntimeFault(
 			'operator-cannot-accept-operand',
 			artifactPath,
-			`pattern is not a syntactically valid ECMA-262 source: ${pattern}`,
-			{ cause },
+			`pattern ${sourceRefusal}: ${pattern}`,
 		)
 	}
 
-	// Escape-neutralize before stripping character classes: neutralizing first
-	// keeps an escaped bracket from hiding a real nested-quantifier group from
-	// both tiers below and letting the regex hang.
-	const stripped = pattern
-		.replace(ESCAPED_CHARACTER_PAIR, '_')
-		.replace(CHARACTER_CLASS_CONTENTS, '[]')
-
-	if (hasNestedQuantifier(stripped)) {
+	if (hasNestedQuantifierShape(pattern)) {
 		throw new RuntimeFault(
 			'budget-exhausted',
 			artifactPath,
@@ -264,7 +212,8 @@ export function regexMatch(
 	}
 
 	const estimatedSteps =
-		(1 + (stripped.match(QUANTIFIER_MARKER)?.length ?? 0)) * value.length
+		(1 + (regexShape(pattern).match(QUANTIFIER_MARKER)?.length ?? 0)) *
+		value.length
 	if (estimatedSteps > matchStepBudget) {
 		throw new RuntimeFault(
 			'budget-exhausted',

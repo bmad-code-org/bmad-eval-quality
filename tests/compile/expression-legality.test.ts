@@ -5,8 +5,12 @@ import {
 	checkQuantifierOverNonCollection,
 	checkReferenceSetResolution,
 	checkRegexConstructs,
+	regexRejection,
+	regexRejectionsOf,
 } from '../../src/core/compile/expression-legality.ts'
+import { regexMatch } from '../../src/core/evaluate/operators.ts'
 import { EvalContract } from '../../src/core/schemas/eval-contract.ts'
+import { RuntimeFault } from '../../src/core/schemas/faults.ts'
 import { gateCContract } from '../schemas/fixtures/gate-c-contract.ts'
 import { populatedContract } from '../schemas/fixtures/relevance-contracts.ts'
 import { structuralFailureOf } from './helpers.ts'
@@ -356,6 +360,126 @@ describe('checkRegexConstructs: malformed-operator-expression', () => {
 		expect(structuralFailureOf(() => checkRegexConstructs(contract)).code).toBe(
 			'malformed-operator-expression',
 		)
+	})
+})
+
+// The two patterns a behavioral evaluation sealed cleanly and the evaluator
+// then refused mid-run, after paid target calls: both carry a quantified group
+// whose contents are themselves quantified.
+const SEALED_THEN_REFUSED = [
+	String.raw`^\s*(?:(?:[hH][iI]|[hH][eE][yY])[^\n]*\n+)?[^.!?\n]*(?:[bB][lL][oO][cC][kK][eE][dD])[\s\S]*$`,
+	String.raw`^[\s\S]*(?:[iI][fF] ([iI][tT]'?[sS] )?[uU][sS][eE][fF][uU][lL])[\s\S]*$`,
+]
+
+function withRegexOracle(pattern: string) {
+	const contract = structuredClone(populatedContract) as any
+	contract.oracles[0].check = {
+		op: 'regex',
+		operands: [{ pointer: '/interactions/list/response-body/items' }],
+		pattern,
+	}
+	return contract
+}
+
+describe('checkRegexConstructs: every refusal the evaluator makes is refused at compile', () => {
+	it.each(SEALED_THEN_REFUSED)(
+		'rejects the nested-quantifier pattern %s, naming the oracle and the pattern',
+		(pattern) => {
+			const contract = withRegexOracle(pattern)
+			const failure = structuralFailureOf(() => checkRegexConstructs(contract))
+			expect(failure.code).toBe('malformed-operator-expression')
+			expect(failure.artifactPath).toBe(
+				`EvalContract.oracles[id=${contract.oracles[0].id}].check.pattern`,
+			)
+			expect(failure.message).toContain(pattern)
+			expect(failure.message).toContain('nested-quantifier shape')
+		},
+	)
+
+	it.each([
+		['nested plus', '^(a+)+$'],
+		['nested star', '^(?:a*)*$'],
+		['quantified group with a counted quantifier inside', '^(?:a{1,3})+$'],
+		['optional group holding a quantified escape', String.raw`^(?:x\n+)?$`],
+	])('rejects a %s', (_label, pattern) => {
+		expect(regexRejection(pattern)).toMatch(/nested-quantifier shape/)
+	})
+
+	it('rejects a source over the evaluator limit', () => {
+		expect(regexRejection(`^${'a'.repeat(5000)}$`)).toMatch(
+			/regex source limit/,
+		)
+	})
+
+	// The drift guard: compile admits a pattern exactly when the evaluator runs
+	// it. An admitted pattern must reach matching, whatever the input; a refused
+	// anchored pattern must be one the evaluator refuses too.
+	it.each([
+		...SEALED_THEN_REFUSED,
+		'^(a+)+$',
+		'^(?:a|b)+$',
+		'^(?:GET|POST)+$',
+		'^[a-z]+(?:-[a-z]+)?$',
+		String.raw`^\d{3}-\d{4}$`,
+		String.raw`^[(]+[)]+$`,
+		String.raw`^\(a+\)+$`,
+		'^(a)\\1$',
+		'^(?<=a)b$',
+		'^[a-$',
+		'^(?:x?)+$',
+		'^a{2}(?:b{1,2})$',
+	])('compile and the evaluator agree on %s', (pattern) => {
+		const compileRefuses = regexRejection(pattern) !== null
+		let evaluatorRefuses = false
+		try {
+			regexMatch('a', pattern, 1_000_000, 'EvalContract.oracles[id=O].check')
+		} catch (error) {
+			if (!(error instanceof RuntimeFault)) throw error
+			evaluatorRefuses = true
+		}
+		expect(compileRefuses).toBe(evaluatorRefuses)
+	})
+})
+
+describe('regexRejectionsOf', () => {
+	it('lists every refused regex operand under an expression with its path and reason', () => {
+		const rejections = regexRejectionsOf({
+			op: 'all',
+			operands: [
+				{
+					op: 'regex',
+					operands: [{ pointer: '/interactions/a/stdout' }],
+					pattern: '^ok$',
+				},
+				{
+					op: 'not',
+					operands: [
+						{
+							op: 'regex',
+							operands: [{ pointer: '/interactions/a/stdout' }],
+							pattern: SEALED_THEN_REFUSED[1]!,
+						},
+					],
+				},
+			],
+		} as any)
+		expect(rejections).toEqual([
+			{
+				path: '.operands[1].operands[0].pattern',
+				pattern: SEALED_THEN_REFUSED[1],
+				reason: expect.stringContaining('nested-quantifier shape'),
+			},
+		])
+	})
+
+	it('is empty for an expression with no refused operand', () => {
+		expect(
+			regexRejectionsOf({
+				op: 'regex',
+				operands: [{ pointer: '/interactions/a/stdout' }],
+				pattern: '^ok$',
+			} as any),
+		).toEqual([])
 	})
 })
 
